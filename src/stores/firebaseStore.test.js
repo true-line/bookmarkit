@@ -213,7 +213,10 @@ describe("firebaseStore sign-in (#18)", () => {
     sdk.signIn = () => Promise.reject(new Error("auth/admin-restricted-operation"));
     const store = newStore();
 
+    // The rejection lands while answerAuth is still draining; mark it handled
+    // so the assertion below is the only thing the promise owes.
     const init = store.init();
+    init.catch(() => {});
     await answerAuth(null);
 
     await expect(init).rejects.toThrow(/sign-in failed.*admin-restricted/u);
@@ -226,6 +229,7 @@ describe("firebaseStore sign-in (#18)", () => {
     const store = newStore();
 
     const init = store.init();
+    init.catch(() => {});
     await Promise.resolve();
     sdk.auth.at(-1).onError(new Error("network-request-failed"));
 
