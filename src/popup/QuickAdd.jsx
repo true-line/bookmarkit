@@ -209,7 +209,7 @@ const QuickAdd = () => {
   useTheme(); // applies the user's theme CSS variables to this popup too
   const t = useMessages();
 
-  const { bookmarks, isLoading, init, saveBookmark, storeRef } = useBookmarkStore();
+  const { bookmarks, isLoading, init, saveBookmark, storeRef, signIn } = useBookmarkStore();
   useEffect(() => init(), [init]);
 
   const [tab, setTab] = useState(null);
@@ -342,7 +342,11 @@ const QuickAdd = () => {
     <div className="ui-root p-4 w-[22rem] flex flex-col gap-4" onKeyDown={onKeyDown}>
       <PopupHeader existing={Boolean(existing)} />
 
-      {tabError ? (
+      {/* #369: the popup cannot host the sign-in round trip — the emailed link
+          has to land back in the full app — so it points there instead. */}
+      {signIn ? (
+        <PopupError message={t("quickAdd.signInRequired")} onOpenApp={openFullApp} />
+      ) : tabError ? (
         <PopupError message={tabError} onOpenApp={openFullApp} />
       ) : isLoading || !tab ? (
         <PopupLoading />
