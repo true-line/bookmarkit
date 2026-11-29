@@ -126,7 +126,7 @@ export function useBookmarkStore(recordUndo) {
   // they are only complete once the whole hook has been built.
   const writesRef = useRef(null);
 
-  const remember = useCallback (
+  const remember = useCallback(
     (operation) => recorderFor({ recordUndo, undoing: undoingRef, writes: writesRef })(operation),
     [recordUndo]
   );
@@ -231,7 +231,7 @@ export function useBookmarkStore(recordUndo) {
         try {
           await s.init();
         } catch (error) {
-          if (error/.code === SIGN_IN_REQUIRED || error/.code === SIGN_IN_LINK_REFUSED) {
+          if (error?.code === SIGN_IN_REQUIRED || error?.code === SIGN_IN_LINK_REFUSED) {
             // A signal, not a failure (#369): the app shows its sign-in
             // screens — no toast, and nothing is written, because the store is
             // only published once a session's first read arrives above. The
@@ -265,11 +265,11 @@ export function useBookmarkStore(recordUndo) {
         let choice = await resolveStoreChoice();
         setStoreUnavailable(Boolean(choice.apiMissing));
         if (choice.apiMissing) {
-          // #361: no bookmarks API and no cloud store configured. Terminal — 
-           // a retry cannot succeed; the purposeful screen offers the two ways
-            // to get a working store.
-            setIsLoading(false);
-            return;
+          // #361: no bookmarks API and no cloud store configured. Terminal —
+          // a retry cannot succeed; the purposeful screen offers the two ways
+          // to get a working store.
+          setIsLoading(false);
+          return;
         }
 
         // #360 requirement 3: a staged connection becomes active only after
