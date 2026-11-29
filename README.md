@@ -192,7 +192,9 @@ npm run build:chrome   # -> dist/, load that folder as unpacked
 > unminified build into `dist/`. There is no HMR: re-run it after each change and reload the
 > extension from `chrome://extensions`. `npm run preview` serves `dist/` over HTTP, but the default
 > storage backend needs the `chrome.bookmarks` API, so the app only really works when loaded as an
-> extension (or built with `__use_firebase__`).
+> extension — or when a cloud store is configured, in Options → Storage (see
+> [Firebase](#firebase-optional); the web build then shows a screen offering that choice rather
+> than a raw error).
 
 ## Chrome extension
 
@@ -297,54 +299,72 @@ gitignored `.env.local`, described in the Firebase section below.
 
 ## Firebase (optional)
 
-The app can use Firebase (Cloud Firestore) instead of local storage. The store is chosen at build
-time from the gitignored `.env.local` — real provider configuration is never committed to the
-repository, so a build without `.env.local` is the local-only build.
+The app can use Firebase (Cloud Firestore) instead of the local store, configured at **runtime**:
+Options → Storage & Firebase Sync → **Configure Firebase Sync** opens the three-step wizard —
 
-Setup:
+1. Project Config (paste the web app config as JSON, or enter it per field — it is validated and
+   nothing invalid is stored), 2. Passwordless Login, 3. Merge & Sync. The wizard also shows the
+   repository's `firestore.rules` with a copy button for users who do not use the CLI.
+
+Setup, in your own Firebase console:
 
 1. Create a Firebase project and enable Firestore.
-2. Enable **Email link (passwordless) sign-in**: Firebase console → Authentication → Sign-in method
-   → Email/Password → turn on "Email link (passwordless) sign-in". The Email/Password provider must
-   be enabled even though no password is ever used; the first completed link creates the account, so
-   there is no separate sign-up step.
-3. Authorize the extension's origin: Authentication → Settings → Authorized domains → add
-   `chrome-extension://<extension-id>`. The emailed link lands back in the extension through the
-   project's own action handler (`https://<projectId>.firebaseapp.com/__/auth/action`), which
-   Firebase provisions for every project and which checks its destination against this list —
-   nothing new is hosted and no redirect service is needed.
-4. Put the web app config (Project settings → Your apps → SDK setup and configuration) into
-   `.env.local` in the repository root:
+2. Enable **Email link (passwordless) sign-in**: Authentication → Sign-in method → Email/Password →
+   turn on "Email link (passwordless) sign-in". The Email/Password provider must be enabled even
+   though no password is ever used; the first completed link creates the account, so there is no
+   separate sign-up step.
+3. Authorize the app's origin: Authentication → Settings → Authorized domains → add
+   `chrome-extension://<extension-id>`. The emailed link lands back in the app through the project's
+   own action handler (`https://<projectId>.firebaseapp.com/__/auth/action`), which Firebase
+   provisions for every project and which checks its destination against this list — nothing new is
+   hosted and no redirect service is needed.
+4. Deploy the rules so each account reaches only its own bookmarks: `firebase deploy --only
+firestore` (the repository ships `firebase.json` + `firestore.rules`), or paste the rules text
+   from the wizard into Firestore → Rules.
 
-   ```dotenv
-   VITE_USE_FIREBASE=true
-   # The web app config, as one line of JSON:
-   VITE_FIREBASE_CONFIG='{"apiKey":"AIza…","authDomain":"<project>.firebaseapp.com","projectId":"<project>","storageBucket":"<project>.appspot.com","messagingSenderId":"…","appId":"1:…:web:…"}'
-   # The collection path segment bookmarks live under:
-   VITE_FIREBASE_APP_ID=bookmarkit
-   # Optional: a custom token minted by your own server, instead of the email-link flow:
-   # VITE_FIREBASE_AUTH_TOKEN=
-   ```
+Connecting:
 
-5. `npm run build:chrome`, then load `dist/` as unpacked. `npm run dev` is also a build — re-run it
-   and reload the extension after any change.
+- The wizard stages the project and sends the link; the new store becomes active only after the link
+  is completed **and** a first read of the collection has succeeded — a link that fails to complete,
+  or a read the rules refuse, leaves the previous store active and names the cause.
+- The choice persists in the browser (`bm_store` in the extension's local storage; the web app
+  config is stored with it — never a credential, the session is the Firebase SDK's own persisted
+  one). **Disconnect** in the wizard's step 3 returns to This device without deleting anything from
+  the cloud store.
+- Requirement of the merge: if the adopted cloud store is **empty**, the collection this browser
+  holds uploads automatically once sign-in and the first read have succeeded; if it already holds
+  bookmarks, the wizard stops and asks — upload anyway, or leave the cloud collection untouched.
+  Either way the store being left is only ever read.
+- There is no password anywhere and no anonymous fallback. A link that has expired or was already
+  opened is answered with the wizard's step 2 offering a new link, never with the app's load-error
+  screen. There is no password to reset: send a new link to the same email, and never delete the
+  account — a new account gets a new id and would not see the old bookmarks.
+- The same email in another browser profile reaches the same bookmarks. The toolbar popup uses the
+  same store as the full app and cannot host the sign-in round trip; it says to sign in from the
+  full app.
 
-Sign-in:
+Build-time defaults (a deployment choice, not the user's):
 
-- Passwordless email link only, through `firebase/auth/web-extension` — the entry point Firebase
-  documents for extension code. There is no password anywhere and no anonymous fallback: the app
-  asks for an email, Firebase sends a one-time link, and opening it signs in. The first completed
-  link creates the account. A link that has expired or was already opened is answered with a sign-in
-  screen that offers a new link, never with the app's load-error screen.
-- The email address is kept by the app for exactly the round trip — completing the link requires the
-  same address that requested it — and is cleared once the link completes.
-- The session is the Firebase SDK's own persisted one: it survives a reload, and the same email in
-  another browser profile reaches the same bookmarks.
-- The toolbar popup cannot host the round trip, so it says to sign in from the full app.
+A build can ship with Firebase already wired by putting the web app config into the gitignored
+`.env.local` before `npm run build:chrome` — real provider configuration is never committed to the
+repository, so a build without `.env.local` is the local-only build:
+
+```dotenv
+VITE_USE_FIREBASE=true
+# The web app config, as one line of JSON:
+VITE_FIREBASE_CONFIG='{"apiKey":"AIza…","authDomain":"<project>.firebaseapp.com","projectId":"<project>","storageBucket":"<project>.appspot.com","messagingSenderId":"…","appId":"1:…:web:…"}'
+# The collection path segment bookmarks live under:
+VITE_FIREBASE_APP_ID=bookmarkit
+# Optional: a custom token minted by your own server, instead of the email-link flow:
+# VITE_FIREBASE_AUTH_TOKEN=
+```
+
+A build-time config is the deployment default; a store connected at runtime takes precedence.
 
 Data model:
 
-- Bookmarks are stored with timestamps (createdAt/updatedAt)
+- Bookmarks are stored with timestamps (createdAt/updatedAt) under
+  `artifacts/<appId>/users/<uid>/bookmarks`, one account per subtree (enforced by the shipped rules)
 - Reorder and live updates are supported via store methods
 
 ## Import/Export
@@ -729,7 +749,14 @@ something saved yesterday has not been ignored.
 ## Privacy and storage
 
 - Local mode: data stays in your browser (local storage/IndexedDB per store implementation)
-- Firebase mode: data is stored in your Firebase project
+- Cloud mode (Firebase): data is stored in the Firebase project **you** connect — BookmarkIt
+  operates no backend and holds no copy. The Firebase SDK talks to Google endpoints when a cloud
+  store is configured: `firestore.googleapis.com` (the bookmark documents),
+  `identitytoolkit.googleapis.com` (the passwordless sign-in round trip),
+  `securetoken.googleapis.com` (session token refresh), and
+  `firebaseinstallations.googleapis.com` (the SDK's installation id). Nothing else leaves the
+  machine, and none of this runs unless a cloud store is connected
+  (see [Firebase](#firebase-optional))
 - API keys you enter in Options are saved to localStorage in your browser
 - LLM calls are made from your browser to providers you select
 - Site icons: no icon is fetched over the network unless you turn on “Load site icons from the web”

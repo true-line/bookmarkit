@@ -1,7 +1,17 @@
 import React from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act, waitFor } from "@testing-library/react";
 import { useBookmarkStore } from "./useBookmarkStore.js";
+
+// The hook now checks for the bookmarks API before opening the local store
+// (#361), so the tests stand in the extension environment it targets.
+beforeEach(() => {
+  globalThis.chrome = { bookmarks: {} };
+});
+
+afterEach(() => {
+  delete globalThis.chrome;
+});
 
 // A store that remembers what it was told, so a test can ask what the undo of a
 // write actually did rather than what it claimed it would do.

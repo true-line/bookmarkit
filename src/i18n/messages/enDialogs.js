@@ -287,6 +287,8 @@ export const dialogMessages = {
   store: {
     // Two whole sentences rather than one with an optional tail: a detail is
     // either there to show or it is not.
+    connectionFailed:
+      "The new Firebase connection failed, so the previous store stayed active. {detail}",
     couldNotOpen: "Could not open your bookmarks. {detail}",
     imported: "Imported {count} bookmarks successfully.",
     notInitialized: "Error: Bookmark store is not initialized. Please reload.",
@@ -294,22 +296,13 @@ export const dialogMessages = {
     staleCopyDetail: "Could not refresh bookmarks, so this is the last loaded copy. {detail}",
   },
 
-  // FirebaseSignIn — Firebase mode's passwordless sign-in screen (#369). The
-  // wizard's step 2 standing alone; its `{detail}` slots carry the provider's
-  // own error code.
-  signIn: {
-    emailLabel: "Email address",
-    emailPlaceholder: "you@example.com",
-    heading: "Sign in to Firebase Sync",
-    intro:
-      "This BookmarkIt build stores bookmarks in your Firebase project. Sign in with a one-time email link — there is no password — and the same account reaches the same bookmarks from any browser.",
-    pending:
-      "Sign-in link sent to {email}. Check your inbox and open the link on this device to finish signing in.",
-    refused:
-      "That sign-in link can't be used — it may have expired, been opened already, or belong to another address. Send a new link and open it to try again. {detail}",
-    sendFailed: "The link couldn't be sent. {detail}",
-    sendLink: "Email me a sign-in link",
-    sending: "Sending…",
+  // StoreFallbackScreen — the web build's no-store terminal (#361). Two ways
+  // out, no retry: nothing this build can open without one of them.
+  storeFallback: {
+    body: "This build has no bookmark store to open: the browser extension owns the local store, and no cloud store is configured. Connect one, or install the extension.",
+    connectCloud: "Connect a cloud store",
+    heading: "Choose a bookmark store",
+    installExtension: "Install the extension",
   },
 
   // utils/bookmarkUndo.js — the label of each undo entry, as the toast offers it

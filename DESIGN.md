@@ -21,8 +21,11 @@ asset references. There is no content script and BookmarkIt injects nothing
 into visited pages.
 
 The default local store depends on Chrome extension APIs. The standalone web
-build is therefore a Firebase deployment target rather than a localStorage-only
-edition.
+build has none, so its store is chosen like every other surface's: from the
+persisted choice (`bm_store`, #360) or the build-time Firebase default. A web
+build with neither shows a purposeful screen offering the two ways out — install
+the extension, or connect a cloud store (#361) — instead of a raw error, so the
+web target is functional whenever a cloud store is configured.
 
 ## Application and state flow
 
@@ -811,17 +814,31 @@ consent.
 `src/stores/index.js` selects one of three implementations behind the shared
 bookmark-store contract:
 
-| Store                     | Responsibility                                                                                                                                             |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `localCompositeStore.js`  | Default extension store: Chrome bookmarks own title and URL; `localStorage` entries prefixed `bm_meta:` own tags, rating, description, and other metadata. |
-| `chromeBookmarksStore.js` | Direct Chrome Bookmarks API adapter without metadata persistence.                                                                                          |
-| `firebaseStore.js`        | Optional Firestore store under `artifacts/<appId>/users/<uid>/bookmarks`.                                                                                  |
+| Store                     | Responsibility                                                                                                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `localCompositeStore.js`  | Default extension store: Chrome bookmarks own title and URL; `localStorage` entries prefixed `bm_meta:` own tags, rating, description, and other metadata.                                 |
+| `chromeBookmarksStore.js` | Direct Chrome Bookmarks API adapter without metadata persistence.                                                                                                                          |
+| `firebaseStore.js`        | Optional Firestore store under `artifacts/<appId>/users/<uid>/bookmarks`, signed in by a passwordless email link (#369); apps are named per project so two stores can coexist in one page. |
 
 Every implementation supports initialization, listing/subscription, single and
 bulk writes, deletion, order persistence, and `teardown()` — which must release
 every backend listener `init()` registered, because a store instance is created
 per mount rather than shared. New UI paths should depend on that behavior
 through `useBookmarkStore`, not detect or call a backend directly.
+
+Runtime store selection (#360): the choice lives in `bm_store` (via
+`utils/extensionStorage.js`, local area only — the web app config travels with
+it, never a credential), and `useBookmarkStore` reads it before the factory. A
+staged connection (`bm_store_draft`) outranks it: the wizard stages the draft
+before the link is sent, the load that lands back in the app completes the
+round trip through it, and the hook promotes it to the committed choice only
+after sign-in and a first read have succeeded — a refused link or a refused
+read clears it, leaves the previous store active, and names the cause. Into an
+empty adopted store the previous collection uploads automatically; a non-empty
+one stops the flow and asks (the merge decision), and either way the store
+being left is only ever read. Switching stores re-runs the open against the
+fresh choice, with the old store's `teardown()` first — one teardown per store
+instance (#19) is what makes the switch safe.
 
 A store write notifies subscribers once, when the whole write is done. Chrome
 reports bookmark changes one event per touched node, and reading the list means

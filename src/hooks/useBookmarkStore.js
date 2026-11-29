@@ -3,19 +3,25 @@
 // UX-06: Exposes importProgress state for bulk-import feedback.
 // #56: Every write records how to undo itself, here rather than at each call
 // site, so a new caller cannot forget to.
+//
+// #360: Runtime store selection — the hook reads the persisted store choice
+// (bm_store) before it calls the factory, and a staged connection
+// (bm_store_draft) outranks it: completing the staged round trip is what
+// adopts the store. The hook owns the rule; Options and the wizard own the
+// consequences.
 
 import { useCallback, useRef, useState } from "react";
 import { getMessages } from "../i18n/index.js";
 import { SIGN_IN_LINK_REFUSED, SIGN_IN_REQUIRED, savedSignInEmail } from "../stores/signIn.js";
-import { getStore, STORE_TYPES } from "../stores/index.js";
+import { STORE_TYPES, getStore } from "../stores/index.js";
+import {
+  clearStoreChoice,
+  clearStoreDraft,
+  resolveStoreChoice,
+  writeStoreChoice,
+} from "../stores/storeSetting.js";
+import { useStoreWrites } from "./storeWrites.js";
 import { inverseOf } from "../utils/bookmarkUndo.js";
-import { previousValuesFor } from "../utils/bulkEdit.js";
-
-const firebaseConfig =
-  typeof __firebase_config !== "undefined" ? JSON.parse(__firebase_config) : undefined;
-const appId = typeof __app_id !== "undefined" ? __app_id : "default-app-id";
-const initialAuthToken =
-  typeof __initial_auth_token !== "undefined" ? __initial_auth_token : undefined;
 
 /**
  * @typedef {{ total: number, done: number } | null} ImportProgress
@@ -33,6 +39,18 @@ const initialAuthToken =
  *   code: string | null,
  *   email: string | null,
  * } | null} SignInState
+ */
+
+/**
+ * #360: The merge decision a completed connection can owe the user. A cloud
+ * store that already holds bookmarks stops the flow and asks — upload the
+ * collection being left anyway, or leave the cloud collection untouched.
+ * `previous` is held here so the upload can run without a second read.
+ * @typedef {{
+ *   cloudCount: number,
+ *   previousCount: number,
+ *   previous: import("../stores/index.js").Bookmark[],
+ * } | null} MergeAsk
  */
 
 /**
@@ -83,6 +101,18 @@ export function useBookmarkStore(recordUndo) {
   // listeners are live — only a session is missing — so the sign-in screen's
   // one action talks to it, and its subscription still carries the first read.
   const signInStoreRef = useRef(null);
+  // #360: Which store is active, for the Options pill and the wizard's step 1
+  // — the choice's shape without its config: nothing here needs the apiKey.
+  const [activeStore, setActiveStore] = useState(null);
+  // #361: No bookmarks API and no cloud store configured — nothing this build
+  // can open. Terminal, unlike loadError: a retry cannot succeed.
+  const [storeUnavailable, setStoreUnavailable] = useState(false);
+  // #360: The merge question a completed connection can owe the user.
+  const [mergeAsk, setMergeAsk] = useState(null);
+  // The release of the currently open store — torn down by the next open
+  // (reopen) or by unmount, whichever comes first (#19: one teardown per
+  // store instance).
+  const releaseRef = useRef(null);
 
   // The current list, read when a write needs to know what it is about to
   // replace. A dependency on `bookmarks` would rebuild every write on every
@@ -100,62 +130,109 @@ export function useBookmarkStore(recordUndo) {
     [recordUndo]
   );
 
-  // init() must be called once on mount inside a useEffect with cleanup
-  const init = useCallback(
+  // The collection the connection is leaving, for the merge decision (#360
+  // requirement 6). Reading never writes, so nothing touches the store being
+  // left; a store that cannot be read is one nothing uploads from. The
+  // temporary store is torn down however the read ends (#19) — a failed merge
+  // read must not leak a backend instance.
+  const readPreviousCollection = useCallback(async (previousChoice) => {
+    let previous = null;
+    try {
+      if (previousChoice?.type === STORE_TYPES.FIREBASE) {
+        previous = await getStore(STORE_TYPES.FIREBASE, {
+          firebaseConfig: previousChoice.firebaseConfig,
+          appId: previousChoice.appId,
+        });
+        await previous.init();
+        const list = await previous.list();
+        return list;
+      }
+      if (typeof chrome === "undefined" || !chrome.bookmarks) return [];
+      previous = await getStore(STORE_TYPES.LOCAL, {});
+      await previous.init?.();
+      return await previous.list();
+    } catch {
+      return [];
+    } finally {
+      previous?.teardown?.();
+    }
+  }, []);
+
+  // One open of the store, from choice to published collection. init() runs
+  // it once on mount inside a useEffect with cleanup; reopen() releases the
+  // current store first, which is what makes switching stores safe (#19).
+  const open = useCallback(
     /**
      * @param {(msg: string, type?: string) => void} showMessage
-     * @returns {() => void} cleanup
      */
     (showMessage) => {
       let cancelled = false;
       let opened = false;
       let unsub;
-      (async () => {
-        const preferred =
-          typeof __use_firebase__ !== "undefined" && __use_firebase__
-            ? STORE_TYPES.FIREBASE
-            : STORE_TYPES.LOCAL;
-        const s = await getStore(preferred, {
-          firebaseConfig,
-          appId,
-          initialAuthToken,
+      const release = () => {
+        cancelled = true;
+        unsub?.();
+        storeRef.current?.teardown?.();
+        storeRef.current = null;
+        signInStoreRef.current?.teardown?.();
+        signInStoreRef.current = null;
+      };
+      releaseRef.current = release;
+
+      const publish = (s, all) => {
+        if (cancelled) return;
+        if (!opened) {
+          opened = true;
+          // #18: The store becomes writable only once it has been read.
+          // Publishing it before the first read meant a rejected read left
+          // the app on an empty list that every write path was happy to add
+          // to — the announcement follows a read, whatever path carried it.
+          storeRef.current = s;
+          // The published store may be the very instance a sign-in state held
+          // (a late session arriving after #369's signal). Ownership moves to
+          // storeRef alone, so the release tears it down exactly once.
+          if (signInStoreRef.current === s) signInStoreRef.current = null;
+          setSignIn(null);
+          setIsLoading(false);
+        }
+        setBookmarks(all);
+      };
+
+      const reportStale = (error) => {
+        if (cancelled) return;
+        const t = getMessages();
+        showMessage?.(
+          error?.message
+            ? t("store.staleCopyDetail", { detail: error.message })
+            : t("store.staleCopy"),
+          "error"
+        );
+      };
+
+      // The ordinary open: wait for a session (or its sign-in screens), then
+      // read and subscribe. Shared by the committed choice and the fallback
+      // after a staged connection dies.
+      const openChoice = async (choice) => {
+        setActiveStore({
+          type: choice.type,
+          projectId: choice.firebaseConfig?.projectId ?? null,
+          authDomain: choice.firebaseConfig?.authDomain ?? null,
+          appId: choice.appId ?? null,
+        });
+        const s = await getStore(choice.type, {
+          firebaseConfig: choice.firebaseConfig,
+          appId: choice.appId,
+          initialAuthToken: choice.initialAuthToken,
           // #18: A store that loses its subscription keeps the last list it
           // emitted rather than emptying it, so the staleness has to be said out
           // loud — otherwise the next save is made against a view we know is old.
-          onError: (error) => {
-            if (cancelled) return;
-            const t = getMessages();
-            showMessage?.(
-              error?.message
-                ? t("store.staleCopyDetail", { detail: error.message })
-                : t("store.staleCopy"),
-              "error"
-            );
-          },
+          onError: reportStale,
         });
         // Subscribed before init() on purpose (#369): the store's first real
         // read announces itself through this subscription, which is how a
         // session arriving after a sign-in state — the emailed link completing
         // in another tab — opens the collection without a reload.
-        const publish = (all) => {
-          if (cancelled) return;
-          if (!opened) {
-            opened = true;
-            // #18: The store becomes writable only once it has been read.
-            // Publishing it before the first read meant a rejected read left
-            // the app on an empty list that every write path was happy to add
-            // to — the announcement above follows a read, whatever path
-            // carried it here.
-            storeRef.current = s;
-            // The sign-in state is over: the published storeRef owns the store
-            // from here, so the mount cleanup releases it exactly once.
-            signInStoreRef.current = null;
-            setSignIn(null);
-            setIsLoading(false);
-          }
-          setBookmarks(all);
-        };
-        unsub = s.subscribe(publish);
+        unsub = s.subscribe((all) => publish(s, all));
         try {
           await s.init();
         } catch (error) {
@@ -172,26 +249,174 @@ export function useBookmarkStore(recordUndo) {
               // that requested it is what the screen keeps showing.
               email: savedSignInEmail(),
             });
-            if (cancelled) {
-              s.teardown?.();
-              signInStoreRef.current = null;
-            }
-            return;
+            if (cancelled) release();
+            return null;
           }
           // #18's contract holds for genuine failures: nothing published, and
           // no later push can publish a store whose first read failed.
           unsub?.();
           throw error;
         }
-        // #19: An unmount during init still has to release the store's backend
-        // listeners, which init() has already registered by this point. Until the
-        // read below publishes it, this is the only reference to it — the cleanup
-        // function has nothing to reach.
         if (cancelled) {
           s.teardown?.();
+          return null;
+        }
+        const data = await s.list();
+        publish(s, data);
+        return data;
+      };
+
+      (async () => {
+        let choice = await resolveStoreChoice();
+        // #360: when a staged draft outranks everything, the store the session
+        // is about to leave is what the choice would be WITHOUT the draft —
+        // the committed one, the build-time default, or the local composite.
+        // Captured now: the adoption below must see it even when there is no
+        // committed bm_store (a build-time deployment), where readStoreChoice()
+        // alone would lose the Firebase collection being left.
+        const underlyingChoice = choice.staged
+          ? await resolveStoreChoice({ skipDraft: true })
+          : null;
+        setStoreUnavailable(Boolean(choice.apiMissing));
+        if (choice.apiMissing) {
+          // #361: no bookmarks API and no cloud store configured. Terminal —
+          // a retry cannot succeed; the purposeful screen offers the two ways
+          // to get a working store.
+          setIsLoading(false);
           return;
         }
-        publish(await s.list());
+
+        // #360: adoption. The setting is committed only now — sign-in and the
+        // first read have both succeeded. Shared by the direct path (the link
+        // already landed on this load) and the late path (the link completing
+        // in another tab, announced through the staged attempt's subscription)
+        // so both commit, clear, and put the merge question the same way.
+        const adoptStaged = async (store, firstRead) => {
+          const committed = await writeStoreChoice({
+            type: STORE_TYPES.FIREBASE,
+            firebaseConfig: choice.firebaseConfig,
+            appId: choice.appId,
+          });
+          if (!committed) {
+            // The store is live for this mount, but the choice could not be
+            // saved — a reload would fall back to the previous store. Keep the
+            // draft (the retry happens then) and say so rather than silently
+            // demoting the connection.
+            showMessage?.(getMessages()("wizard.commitSaveFailed"), "error");
+            return;
+          }
+          await clearStoreDraft();
+          const previous = await readPreviousCollection(underlyingChoice);
+          // Requirement 6: into an empty cloud store the collection being
+          // left uploads automatically; a cloud store that already holds
+          // bookmarks stops the flow and asks. Either way the store being
+          // left is only ever read.
+          if (firstRead.length === 0 && previous.length > 0) {
+            await store.bulkAdd(previous);
+          } else if (firstRead.length > 0 && previous.length > 0) {
+            setMergeAsk({
+              cloudCount: firstRead.length,
+              previousCount: previous.length,
+              previous,
+            });
+          }
+        };
+
+        // #360 requirement 3: a staged connection becomes active only after
+        // the link is completed AND a first read has succeeded. The first
+        // read is the connection test here — a refused read (bad config,
+        // permission-denied) throws, and the draft dies with the previous
+        // store left active and the cause named.
+        let stagedAttempt = null;
+        let stagedRead = null;
+        let awaitingLink = false;
+        if (choice.staged) {
+          let attempt = null;
+          try {
+            attempt = await getStore(STORE_TYPES.FIREBASE, {
+              firebaseConfig: choice.firebaseConfig,
+              appId: choice.appId,
+              onError: reportStale,
+            });
+            // Subscribed before init() for the same reason openChoice does it:
+            // a session arriving after the sign-in signal — the emailed link
+            // completing in another tab — publishes the collection through
+            // this subscription, and the first emission it carries runs the
+            // SAME adoption as the direct path below (commit, clear, merge
+            // question) instead of leaving the draft staged forever.
+            unsub = attempt.subscribe((all) => {
+              publish(attempt, all);
+              if (awaitingLink && !cancelled) {
+                awaitingLink = false;
+                void adoptStaged(attempt, all);
+              }
+            });
+            await attempt.init();
+            stagedRead = await attempt.list();
+            stagedAttempt = attempt;
+          } catch (error) {
+            if (error?.code === SIGN_IN_REQUIRED) {
+              // The link has not landed yet — it may still be sitting in the
+              // inbox. Keep the draft and the attempt (its auth observer is
+              // what re-opens when a session arrives); the wizard's step 2
+              // offers a new link. The subscription above stays live and now
+              // carries the adoption with it.
+              awaitingLink = true;
+              signInStoreRef.current = attempt;
+              setActiveStore({
+                type: STORE_TYPES.FIREBASE,
+                projectId: choice.firebaseConfig?.projectId ?? null,
+                authDomain: choice.firebaseConfig?.authDomain ?? null,
+                appId: choice.appId ?? null,
+              });
+              setSignIn({ status: "required", code: null, email: savedSignInEmail() });
+              setIsLoading(false);
+              if (cancelled) release();
+              return;
+            }
+            // A refused link, a refused read, or a dead config: the draft
+            // dies, the cause is named, and the previous store stays active.
+            // The subscription is dropped without cancelling the open — the
+            // fallback below still has to run.
+            unsub?.();
+            unsub = null;
+            attempt?.teardown?.();
+            await clearStoreDraft();
+            const detail = error?.code || error?.message || String(error);
+            showMessage?.(getMessages()("store.connectionFailed", { detail }), "error");
+            choice = await resolveStoreChoice();
+            setStoreUnavailable(Boolean(choice.apiMissing));
+            if (choice.apiMissing) {
+              setIsLoading(false);
+              return;
+            }
+          }
+        }
+
+        let firstRead;
+        if (stagedRead) {
+          firstRead = stagedRead;
+          setActiveStore({
+            type: STORE_TYPES.FIREBASE,
+            projectId: choice.firebaseConfig?.projectId ?? null,
+            authDomain: choice.firebaseConfig?.authDomain ?? null,
+            appId: choice.appId ?? null,
+          });
+          if (cancelled) {
+            stagedAttempt.teardown?.();
+            return;
+          }
+          publish(stagedAttempt, firstRead);
+        } else {
+          firstRead = await openChoice(choice);
+          if (firstRead === null) return; // a sign-in signal took over
+        }
+
+        if (cancelled) return;
+
+        if (choice.staged && stagedAttempt) {
+          await adoptStaged(stagedAttempt, firstRead);
+        }
       })().catch((error) => {
         if (cancelled) return;
         // #18: Without this the failure was an unhandled rejection and isLoading
@@ -203,20 +428,53 @@ export function useBookmarkStore(recordUndo) {
           "error"
         );
       });
-      return () => {
-        cancelled = true;
-        unsub?.();
-        storeRef.current?.teardown?.();
-        storeRef.current = null;
-        // #369: the store behind a sign-in state is still this mount's to
-        // release. Its auth observer deliberately outlives init(), so an
-        // unmount while the sign-in screens show must reach it too — a kept
-        // observer could otherwise open a subscription for an abandoned store.
-        signInStoreRef.current?.teardown?.();
-        signInStoreRef.current = null;
-      };
     },
-    []
+    [readPreviousCollection]
+  );
+
+  const init = useCallback(
+    /**
+     * @param {(msg: string, type?: string) => void} showMessage
+     * @returns {() => void} cleanup
+     */
+    (showMessage) => {
+      open(showMessage);
+      return () => releaseRef.current?.();
+    },
+    [open]
+  );
+
+  // #360: switching stores re-runs the open against the freshly committed
+  // choice. The existing release tears the old store down — its listeners,
+  // its subscription — and nothing is written to it during the switch (#19).
+  const reopen = useCallback(
+    /**
+     * @param {(msg: string, type?: string) => void} showMessage
+     */
+    (showMessage) => {
+      releaseRef.current?.();
+      setLoadError(null);
+      setMergeAsk(null);
+      setSignIn(null);
+      setIsLoading(true);
+      setBookmarks([]);
+      open(showMessage);
+    },
+    [open]
+  );
+
+  // #360 requirement 1: Disconnect returns to This device (the local
+  // composite store, the default). The cloud collection is never touched —
+  // only the choice is cleared, and the next open reads the bookmarks API.
+  const disconnect = useCallback(
+    /**
+     * @param {(msg: string, type?: string) => void} showMessage
+     */
+    async (showMessage) => {
+      await clearStoreChoice();
+      reopen(showMessage);
+    },
+    [reopen]
   );
 
   // #369: The sign-in screen's one action, aimed at the store whose init saw
@@ -234,148 +492,39 @@ export function useBookmarkStore(recordUndo) {
   // #369: End the session and return to the sign-in screens. The list on
   // screen belongs to the account that just left, so nothing of it — the store
   // included, with its subscription against that account's rules — survives
-  // the call. Surfacing it in the UI is part 2 of #360; the local stores have
-  // no session and quietly ignore this.
+  // the call. The committed choice stays: signing in again re-opens the same
+  // store, which is what a locked-out user wants (#360 requirement 13).
   const signOut = useCallback(async () => {
     const s = storeRef.current || signInStoreRef.current;
     if (!s?.signOut) return;
     try {
       await s.signOut();
     } finally {
-      s.teardown?.();
-      storeRef.current = null;
-      signInStoreRef.current = null;
+      releaseRef.current?.();
       setBookmarks([]);
       setIsLoading(false);
       setSignIn({ status: "required", code: null, email: null });
     }
   }, []);
 
-  const saveBookmark = useCallback(
-    async (bookmarkToSave, showMessage) => {
-      if (!storeRef.current) {
-        showMessage?.(getMessages()("store.notInitialized"), "error");
-        return;
-      }
-      if (bookmarkToSave.id) {
-        const { id, ...patch } = bookmarkToSave;
-        const previous = bookmarksRef.current.find((b) => b.id === id);
-        await storeRef.current.update(id, { ...patch, updatedAt: new Date().toISOString() });
-        remember({ kind: "edit", previous });
-      } else {
-        const created = await storeRef.current.create({
-          ...bookmarkToSave,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-        remember({ kind: "create", created });
-      }
-    },
-    [remember]
-  );
+  // #360: the merge decision's two answers. Upload runs through the ordinary
+  // bulk write, so the store's own notifications carry it; leaving untouched
+  // ends the question without a write.
+  const uploadPrevious = useCallback(async () => {
+    const ask = mergeAsk;
+    setMergeAsk(null);
+    if (!ask || !storeRef.current) return;
+    await storeRef.current.bulkAdd(ask.previous);
+  }, [mergeAsk]);
 
-  const deleteBookmark = useCallback(async (id) => {
-    if (!storeRef.current) return;
-    await storeRef.current.remove(id);
-  }, []);
+  const leaveCloudUntouched = useCallback(() => setMergeAsk(null), []);
 
-  const deleteBookmarks = useCallback(
-    async (ids) => {
-      if (!storeRef.current) return;
-      // Captured before the write, and complete with metadata: restoring gutted
-      // bookmarks is not restoring them.
-      const removed = bookmarksRef.current.filter((b) => ids.includes(b.id));
-      if (typeof storeRef.current.removeMany === "function") {
-        await storeRef.current.removeMany(ids);
-      } else {
-        for (const id of ids) {
-          try {
-            await storeRef.current.remove(id);
-          } catch {}
-        }
-      }
-      remember({ kind: "delete", removed });
-    },
-    [remember]
-  );
-
-  const saveAllBookmarks = useCallback(
-    async (arr) => {
-      if (!storeRef.current) return;
-      const replaced = bookmarksRef.current;
-      await storeRef.current.bulkReplace(arr);
-      remember({ kind: "replaceAll", replaced });
-    },
-    [remember]
-  );
-
-  // UX-06: appendBookmarks shows importProgress during the sequential fallback path
-  const appendBookmarks = useCallback(
-    async (arr, showMessage) => {
-      if (!storeRef.current) return;
-      setImportProgress({ total: arr.length, done: 0 });
-      const added = [];
-      try {
-        if (storeRef.current.bulkAdd) {
-          added.push(...((await storeRef.current.bulkAdd(arr)) || []));
-          setImportProgress({ total: arr.length, done: arr.length });
-        } else {
-          // Sequential fallback with per-item progress
-          for (let i = 0; i < arr.length; i++) {
-            added.push(await storeRef.current.create(arr[i]));
-            setImportProgress({ total: arr.length, done: i + 1 });
-          }
-        }
-        showMessage?.(getMessages()("store.imported", { count: arr.length }), "success");
-      } finally {
-        setImportProgress(null);
-      }
-      remember({ kind: "append", added });
-    },
-    [remember]
-  );
-
-  const persistSortedOrder = useCallback(
-    async (params) => {
-      if (!storeRef.current) return;
-      const order = bookmarksRef.current.map((b) => b.id);
-      await storeRef.current.persistSortedOrder?.(params);
-      remember({ kind: "reorder", order });
-    },
-    [remember]
-  );
-
-  const reorderBookmarks = useCallback(async (orderedIds) => {
-    await storeRef.current?.reorderBookmarks?.(orderedIds);
-  }, []);
-
-  // #54: One write and one undo entry for a whole selection. Stores that can do
-  // it in a single round-trip say so with updateMany; the rest are walked, which
-  // is what the shape of the contract already assumes elsewhere.
-  const applyBulkEdit = useCallback(
-    async (patches) => {
-      if (!storeRef.current || !patches?.length) return;
-      const previousPatches = previousValuesFor(patches, bookmarksRef.current);
-      if (typeof storeRef.current.updateMany === "function") {
-        await storeRef.current.updateMany(patches);
-      } else {
-        for (const { id, ...patch } of patches) {
-          await storeRef.current.update(id, patch);
-        }
-      }
-      remember({ kind: "bulkEdit", previousPatches });
-    },
-    [remember]
-  );
-
-  const writes = {
-    saveBookmark,
-    deleteBookmarks,
-    saveAllBookmarks,
-    appendBookmarks,
-    reorderBookmarks,
-    applyBulkEdit,
-  };
+  const writes = useStoreWrites({
+    storeRef,
+    bookmarksRef,
+    remember,
+    setImportProgress,
+  });
   writesRef.current = writes;
 
   return {
@@ -384,12 +533,19 @@ export function useBookmarkStore(recordUndo) {
     loadError,
     importProgress,
     signIn,
+    activeStore,
+    storeUnavailable,
+    mergeAsk,
     storeRef,
     init,
+    reopen,
+    disconnect,
     sendSignInLink,
     signOut,
-    deleteBookmark,
-    persistSortedOrder,
+    uploadPrevious,
+    leaveCloudUntouched,
+    deleteBookmark: writes.deleteBookmark,
+    persistSortedOrder: writes.persistSortedOrder,
     ...writes,
   };
 }
