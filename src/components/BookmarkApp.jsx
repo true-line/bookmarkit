@@ -1383,18 +1383,25 @@ const BookmarkApp = () => {
 
   // #361: the web build has no bookmark API and no cloud store configured.
   // Terminal — the screen offers the two ways out instead of a retry.
-  if (storeUnavailable) {
+  // Checked AFTER the wizard branch, or the fallback's own "Connect a cloud
+  // store" button could never open it (#382 review).
+  if (storeUnavailable && !wizardOpen) {
     return <StoreFallbackScreen onConnectCloud={() => setWizardOpen(true)} />;
   }
 
-  // #360: the wizard page from Options. The connection it stages is adopted
-  // by the hook on the load the emailed link lands in; reopening afterwards
-  // is the hook's business.
+  // #360: the wizard page — launched from Options, or from the fallback
+  // screen's "Connect a cloud store" on the web build (#361). An active
+  // Firebase store opens the wizard at step 3 — sync status and Disconnect,
+  // the only route back to This device; otherwise step 1.
   if (wizardOpen) {
     return (
       <StorageWizard
-        mode="connect"
+        mode={activeStore?.type === "firebase" ? "merge" : "connect"}
         activeStore={activeStore}
+        mergeAsk={mergeAsk}
+        uploadPrevious={uploadPrevious}
+        leaveCloudUntouched={leaveCloudUntouched}
+        disconnect={disconnect}
         showMessage={showCustomMessage}
         onBack={() => setWizardOpen(false)}
       />

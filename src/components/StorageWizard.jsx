@@ -110,12 +110,22 @@ const StorageWizard = ({
   );
 
   const stageAndSend = async (config, email) => {
-    await writeStoreDraft({
+    // The draft must be ON DISK before the link goes out — the load that lands
+    // back in the app reads it to complete the round trip. A storage failure
+    // aborts here rather than sending a link whose project nobody remembers.
+    const stagedOnDisk = await writeStoreDraft({
       type: STORE_TYPES.FIREBASE,
       firebaseConfig: config,
       appId: config.projectId,
     });
+    if (!stagedOnDisk) {
+      throw new Error(t("wizard.draftSaveFailed"));
+    }
     try {
+      // A retry (a failed send, a second link) replaces this ref; the previous
+      // attempt's auth observer stays alive by design, so it is torn down
+      // before it can be orphaned.
+      connectStoreRef.current?.teardown?.();
       const store = await getStore(STORE_TYPES.FIREBASE, {
         firebaseConfig: config,
         appId: config.projectId,
@@ -132,8 +142,10 @@ const StorageWizard = ({
       setStaged({ email });
     } catch (error) {
       // No link went out: the staged draft would only stand between the app
-      // and its real store on the next load. Clear it, then let the step
-      // explain the failure.
+      // and its real store on the next load. Clear it and release the failed
+      // attempt, then let the step explain the failure.
+      connectStoreRef.current?.teardown?.();
+      connectStoreRef.current = null;
       await clearStoreDraft();
       throw error;
     }

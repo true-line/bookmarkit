@@ -84,6 +84,11 @@ export const clearStoreDraft = async () => dropSetting(STORE_DRAFT_KEY);
  * show the purposeful no-store screen instead of a raw TypeError (#361).
  */
 export const resolveStoreChoice = async ({
+  // #360: skipDraft resolves the store a staged connection is leaving — the
+  // committed choice or the build-time default — without the draft outranking
+  // it. The adoption's merge read needs that underlying store even when there
+  // is no committed bm_store.
+  skipDraft = false,
   buildTimeFirebase = typeof __use_firebase__ !== "undefined" && __use_firebase__,
   buildTimeConfig = typeof __firebase_config !== "undefined"
     ? (() => {
@@ -101,7 +106,7 @@ export const resolveStoreChoice = async ({
 } = {}) => {
   const bookmarksApiAvailable = typeof chrome !== "undefined" && Boolean(chrome.bookmarks);
 
-  const draft = await readStoreDraft();
+  const draft = skipDraft ? null : await readStoreDraft();
   if (draft?.type === STORE_TYPES.FIREBASE && draft.firebaseConfig?.apiKey) {
     return {
       type: STORE_TYPES.FIREBASE,

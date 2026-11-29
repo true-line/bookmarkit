@@ -6,7 +6,7 @@
 // staging a new connection. A refused completion never lands here as a load
 // error: that screen's retry could not succeed, while a new link can.
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Button, InputField } from "../design-system/index.js";
 import { useMessages } from "../i18n/index.js";
 
@@ -57,7 +57,13 @@ const StorageWizardLoginStep = ({
   const usingConnect = flow === "connect";
   const status = usingConnect ? (connect ? "pending" : "required") : (signIn?.status ?? "required");
   const pendingEmail = usingConnect ? connect?.email : (signIn?.email ?? "");
-  const [typed, setTyped] = useState("");
+  // The refused round trip's address is what the user typed before the link
+  // landed back in the app — the "keeps the typed email" of the acceptance —
+  // so the field opens with it and follows the signal when it changes.
+  const [typed, setTyped] = useState(signIn?.email || "");
+  useEffect(() => {
+    if (!usingConnect && signIn?.email) setTyped(signIn.email);
+  }, [usingConnect, signIn?.email]);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState(null);
 

@@ -27,7 +27,11 @@ export const wizardMessages = {
       "The config is missing: {keys}. Copy the web app config from Firebase console → Project settings → Your apps.",
     configModeLabel: "Configuration input method",
     configModeManual: "Manual entry",
+    draftSaveFailed:
+      "BookmarkIt couldn't stage the connection in this browser's storage, so the link was not sent. Free up storage space and try again.",
     configModePaste: "Paste JSON",
+    commitSaveFailed:
+      "The connection is live, but BookmarkIt couldn't save the choice to this browser's storage — a reload will fall back to the previous store. Nothing was deleted.",
     disconnect: "Disconnect",
     disconnectNote:
       "Disconnecting returns this browser to This device (the local store). Nothing is deleted from the cloud collection.",
@@ -66,6 +70,7 @@ export const wizardMessages = {
     },
     panelLabel: "Wizard step",
     pasteLabel: "Paste the web app config JSON",
+    pastePlaceholder: '{ "apiKey": "AIza…", "projectId": "your-project" }',
     pillConnected: "Connected · Step 3",
     pillConnect: "Not connected · Step 1",
     pillLinkSent: "Link sent · Step 2",
