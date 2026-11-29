@@ -999,6 +999,10 @@ const OptionsModal = ({
           </span>
         </label>
       </section>
+      {/* #360: the mockup's Storage & Firebase Sync section — the active
+          store as a pill and the wizard launcher. */}
+      <StorageSection activeStore={activeStore} onConfigure={onOpenStorageWizard} />
+
       {/* #292: the mockup's About, Privacy & Licensing section — version
           and license beside the heading, a privacy subline aligned with
           the README's "Privacy and storage" section, and the two links as
