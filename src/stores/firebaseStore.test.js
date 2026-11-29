@@ -1,6 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { collection, getDocs, orderBy, query } from "firebase/firestore";
 import { createFirebaseStore } from "./firebaseStore.js";
+import {
+  SIGN_IN_LINK_REFUSED,
+  SIGN_IN_REQUIRED,
+  saveSignInEmail,
+  savedSignInEmail,
+} from "./signIn.js";
 import { createLocalCompositeStore } from "./localCompositeStore.js";
 import { installFakeChromeBookmarks } from "../test/fakeChromeBookmarks.js";
 
@@ -22,6 +28,11 @@ const sdk = vi.hoisted(() => {
     seq: 0,
     failNextCommit: false,
     signIn: () => Promise.resolve(),
+    // #369: the email-link round trip, as the tests drive it.
+    sentLinks: [],
+    sendLink: () => Promise.resolve(),
+    completeLink: () => Promise.resolve(),
+    completedLinks: [],
   };
   sdk.fireSnapshot = () => {
     for (const listener of sdk.snapshots) {
@@ -37,7 +48,9 @@ const sdk = vi.hoisted(() => {
 
 vi.mock("firebase/app", () => ({ initializeApp: () => ({}) }));
 
-vi.mock("firebase/auth", () => ({
+// #369: the store imports the web-extension entry point, not the browser
+// firebase/auth build — the acceptance refuses the browser build on any path.
+vi.mock("firebase/auth/web-extension", () => ({
   getAuth: () => ({}),
   onAuthStateChanged: (_auth, next, onError) => {
     const observer = { next, onError, unsubscribed: false };
@@ -48,6 +61,18 @@ vi.mock("firebase/auth", () => ({
   },
   signInAnonymously: () => sdk.signIn(),
   signInWithCustomToken: () => sdk.signIn(),
+  // The real check looks for the apiKey/mode/oobCode parameters; oobCode alone
+  // is enough for the double, since the tests build the URL themselves.
+  isSignInWithEmailLink: (_auth, url) => Boolean(url && url.includes("oobCode=")),
+  sendSignInLinkToEmail: (_auth, email, settings) => {
+    sdk.sentLinks.push({ email, settings });
+    return sdk.sendLink();
+  },
+  signInWithEmailLink: (_auth, email, url) => {
+    sdk.completedLinks.push({ email, url });
+    return sdk.completeLink();
+  },
+  signOut: () => Promise.resolve(),
 }));
 
 vi.mock("firebase/firestore", () => {
@@ -133,14 +158,29 @@ vi.mock("firebase/firestore", () => {
   };
 });
 
+// The older suites' contract: an explicit anonymous opt-in, which is the only
+// way the shipped store ever signs in anonymously (#369). Suites that need the
+// default — no session, no link, no opt-in — build their store directly.
 const newStore = (options) =>
-  createFirebaseStore({ firebaseConfig: { apiKey: "k" }, appId: "app", ...options });
+  createFirebaseStore({
+    firebaseConfig: { apiKey: "k" },
+    appId: "app",
+    allowAnonymous: true,
+    ...options,
+  });
 
-// Let the store register its auth observer, then answer it.
+// A link landing back in the app, as Firebase's action handler delivers it.
+const landSignInLink = () => {
+  window.history.replaceState({}, "", "/index.html?apiKey=k&mode=signIn&oobCode=abc");
+};
+
+// Let the store register its auth observer, then answer it. The drain is a
+// macrotask because the link-completion path (#369) registers its observer a
+// few microtasks into init() — later than the straight sign-in paths do.
 const answerAuth = async (user) => {
-  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
   sdk.auth.at(-1).next(user);
-  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
 // Register the store, answer auth with a signed-in user, and wait for init.
@@ -160,7 +200,13 @@ describe("firebaseStore sign-in (#18)", () => {
     sdk.docs.length = 0;
     sdk.writes = 0;
     sdk.seq = 0;
+    sdk.sentLinks.length = 0;
+    sdk.completedLinks.length = 0;
     sdk.signIn = () => Promise.resolve();
+    sdk.completeLink = () => Promise.resolve();
+    sdk.sendLink = () => Promise.resolve();
+    localStorage.clear();
+    window.history.replaceState({}, "", "/");
   });
 
   it("fails init when sign-in is refused, instead of carrying on with no user", async () => {
@@ -205,7 +251,13 @@ describe("firebaseStore snapshot failures (#18)", () => {
     sdk.docs.length = 0;
     sdk.writes = 0;
     sdk.seq = 0;
+    sdk.sentLinks.length = 0;
+    sdk.completedLinks.length = 0;
     sdk.signIn = () => Promise.resolve();
+    sdk.completeLink = () => Promise.resolve();
+    sdk.sendLink = () => Promise.resolve();
+    localStorage.clear();
+    window.history.replaceState({}, "", "/");
   });
 
   it("keeps the last list when the subscription drops, rather than emptying it", async () => {
@@ -240,7 +292,13 @@ describe("firebaseStore keeps written bookmarks (#358)", () => {
     sdk.docs.length = 0;
     sdk.writes = 0;
     sdk.seq = 0;
+    sdk.sentLinks.length = 0;
+    sdk.completedLinks.length = 0;
     sdk.signIn = () => Promise.resolve();
+    sdk.completeLink = () => Promise.resolve();
+    sdk.sendLink = () => Promise.resolve();
+    localStorage.clear();
+    window.history.replaceState({}, "", "/");
   });
 
   it("applies the existence filter of an ordered query, as Firestore does", async () => {
@@ -342,9 +400,14 @@ describe("firebaseStore parity with the local stores (#359)", () => {
     sdk.docs.length = 0;
     sdk.writes = 0;
     sdk.seq = 0;
+    sdk.sentLinks.length = 0;
+    sdk.completedLinks.length = 0;
     sdk.failNextCommit = false;
     sdk.signIn = () => Promise.resolve();
+    sdk.completeLink = () => Promise.resolve();
+    sdk.sendLink = () => Promise.resolve();
     localStorage.clear();
+    window.history.replaceState({}, "", "/");
   });
 
   afterEach(() => {
