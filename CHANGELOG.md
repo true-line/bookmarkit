@@ -1,5 +1,17 @@
 # bookmarkit
 
+## 0.20.0
+
+### Minor Changes
+
+- 319052d: Connect your own Firebase project from Options, without rebuilding. Storage & Firebase Sync in Options shows the active store and opens the three-step wizard — paste or enter the project's web app config (validated before anything is stored), sign in with the passwordless email link, and review the merge: an empty cloud store adopts this browser's collection automatically, one that already holds bookmarks stops and asks. The connection becomes active only after the sign-in link completes and a first read succeeds — a refused link or a refused read leaves the previous store active and names the cause — and Disconnect returns to This device without deleting anything from the cloud store. The repository now ships Firestore rules (one account per subtree, everything else closed) with `firebase.json` for the CLI, and the web build without extension APIs shows a purposeful screen offering the two ways to get a working store instead of a raw error.
+- b8f18f4: Firebase mode signs in with a passwordless email link instead of an anonymous account. The app asks for an email when there is no session, Firebase emails a one-time link, and opening it signs in — the first completed link creates the account, and the same address in another browser profile reaches the same bookmarks. An expired or already-used link lands on a purposeful screen offering a new link rather than the load-error screen, the quick-add popup points to the full app for sign-in, and `vite.config.js` wires the Firebase build (`VITE_USE_FIREBASE`, `VITE_FIREBASE_CONFIG`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_AUTH_TOKEN`) from the gitignored `.env.local`, so a build without it stays local-only.
+
+### Patch Changes
+
+- f051d61: The AI SDK chunk no longer loads at startup. `manualChunks`'s object form anchored Rollup's shared CommonJS interop helper at the top of `ai-vendor`, so the shared chunk statically depended on it and both entry points shipped a `modulepreload` for 795 KB the quick-add popup never calls. `vite.config.js` now uses the function form, keeping `ai-vendor`, `three`, and the Firebase chunks reachable only through their dynamic imports, and a new build gate (`scripts/check-chunk-laziness.mjs`, run by `build:chrome`) fails the build if a lazy chunk becomes statically reachable from an entry again.
+- 5ed33a4: Firebase mode answers a sort and a bulk write the way the local stores do (#359). Sorting by folder compared the agent plan's `folder` key against the stored field, which is `folderId`, so every value was undefined and the order never changed; the two timestamps sorted by their spelling instead of their instant. The sort comparator is now shared with the local stores. A bulk write notified subscribers once per committed 500-operation batch — a 1,200-bookmark import announced itself three times, twice only partly done — and now notifies once, when the whole write is finished, as DESIGN.md already required. Reordering stamped `updatedAt` onto every bookmark it positioned, so "Date modified" no longer survived a sort in Firebase mode; it now writes positions only.
+
 ## 0.19.1
 
 ### Patch Changes
