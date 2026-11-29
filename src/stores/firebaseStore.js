@@ -43,7 +43,6 @@ const signInRequired = () => {
 };
 
 const signInLinkRefused = (cause) => {
-  const error = new Error(
     `The sign-in link could not be completed: ${cause?.message || cause || "it was refused"}.`
   );
   error.code = SIGN_IN_LINK_REFUSED;
@@ -228,11 +227,13 @@ export function createFirebaseStore({
       if (!firebaseConfig) throw new Error("firebaseConfig required");
       // A signal rejection leaves the store instance alive for sendSignInLink()
       // and for the observer below, so a re-init must not trip Firebase's
-      // duplicate-app error. #360: the app is named after the project — two
-      // store instances can be alive in one page (the adopted connection and
-      // the store being left, read for the merge decision), and initializeApp
-      // throws duplicate-app for two different configs under one name.
-      app ??= initializeApp(firebaseConfig, firebaseConfig.projectId || undefined);
+      // duplicate-app error. #360: the name is unique per store instance (see
+      // appSequence above) — two instances in one page never collide, whatever
+      // their configs.
+      app ??= initializeApp(
+        firebaseConfig,
+        `${firebaseConfig.projectId || "default"}@${++appSequence}`
+      );
       auth = getAuth(app);
       db = getFirestore(app);
       if (typeof location !== "undefined" && isSignInWithEmailLink(auth, location.href)) {
