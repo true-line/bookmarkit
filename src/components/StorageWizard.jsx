@@ -19,13 +19,268 @@ import { SIGN_IN_REQUIRED } from "../stores/signIn.js";
 import { STORE_TYPES, getStore } from "../stores/index.js";
 import { clearStoreDraft, writeStoreDraft } from "../stores/storeSetting.js";
 import StorageWizardConfigStep, { ValidatedConfigCard } from "./StorageWizardConfigStep.jsx";
-import StorageWizardLoginStep from "./StorageWizarLoginStep.jsx";
+import StorageWizardLoginStep from "./StorageWizardLoginStep.jsx";
 import StorageWizardMergeStep from "./StorageWizardMergeStep.jsx";
 
 const headingStyle = { margin: 0, color: "var(--ui-on-surface)" };
 const pillStyle = {
   display: "inline-flex",
-  alignB-zens null,
-  },
-  alignItems: null,
+  alignItems: "center",
+  gap: 6,
+  padding: "2px 10px",
+  borderRadius: 999,
+  background: "var(--ui-surface-container)",
+  border: "1px solid var(--ui-outline-variant)",
+  color: "var(--ui-on-surface-variant)",
+  whiteSpace: "nowrap",
 };
+
+function StepBadge({ state, n }) {
+  const filled = state !== "inactive";
+  return (
+    <span
+      className="inline-flex items-center justify-center shrink-0 rounded-full"
+      style={{
+        width: 28,
+        height: 28,
+        background: filled ? "var(--ui-primary)" : "var(--ui-surface-container)",
+        color: filled ? "var(--ui-on-primary)" : "var(--ui-on-surface-variant)",
+        border: filled ? "none" : "1px solid var(--ui-outline-variant)",
+      }}
+      aria-hidden="true"
+    >
+      {state === "done" ? "✓" : n}
+    </span>
+  );
+}
+
+function StepRow({ n, state, label, sub }) {
+  return (
+    <li className="flex items-center gap-3 min-w-0">
+      <StepBadge n={n} state={state} />
+      <div className="min-w-0">
+        <span
+          className="ui-type-label-md block truncate"
+          style={{
+            color: state === "inactive" ? "var(--ui-on-surface-variant)" : "var(--ui-on-surface)",
+          }}
+        >
+          {label}
+        </span>
+        <span
+          className="ui-type-body-sm block truncate"
+          style={{ color: "var(--ui-on-surface-variant)" }}
+        >
+          {sub}
+        </span>
+      </div>
+    </li>
+  );
+}
+
+const StorageWizard = ({
+  mode, // "connect" | "sign-in" | "merge"
+  signIn = null,
+  activeStore = null,
+  mergeAsk = null,
+  sendSignInLink,
+  uploadPrevious,
+  leaveCloudUntouched,
+  disconnect,
+  onBack,
+  showMessage,
+}) => {
+  const t = useMessages();
+  // The connect flow's own state — the hook's signIn states belong to the
+  // active store, and a staged connection is not it yet.
+  const [draft, setDraft] = useState({ paste: "", fields: {} });
+  const [step, setStep] = useState(1);
+  const [stagedConfig, setStagedConfig] = useState(null);
+  const [staged, setStaged] = useState(null); // { email } once the link is out
+  const connectStoreRef = useRef(null);
+
+  useEffect(
+    () => () => {
+      // The staged connection's store is this page's only backend listener;
+      // the hook's stores have their own cleanup.
+      connectStoreRef.current?.teardown?.();
+      connectStoreRef.current = null;
+    },
+    []
+  );
+
+  const stageAndSend = async (config, email) => {
+    await writeStoreDraft({
+      type: STORE_TYPES.FIREBASE,
+      firebaseConfig: config,
+      appId: config.projectId,
+    });
+    try {
+      const store = await getStore(STORE_TYPES.FIREBASE, {
+        firebaseConfig: config,
+        appId: config.projectId,
+      });
+      try {
+        await store.init();
+      } catch (error) {
+        // No session is the expected answer here — the auth instance is what
+        // sendSignInLink needs. Anything else is a dead config.
+        if (error?.code !== SIGN_IN_REQUIRED) throw error;
+      }
+      connectStoreRef.current = store;
+      await store.sendSignInLink(email);
+      setStaged({ email });
+    } catch (error) {
+      // No link went out: the staged draft would only stand between the app
+      // and its real store on the next load. Clear it, then let the step
+      // explain the failure.
+      await clearStoreDraft();
+      throw error;
+    }
+  };
+
+  const stepState = (n) => {
+    if (mode === "connect") {
+      if (n === 1) return staged ? "done" : "active";
+      if (n === 2) return staged ? "active" : "inactive";
+      return "inactive";
+    }
+    if (mode === "sign-in") return n === 1 ? "done" : n === 2 ? "active" : "inactive";
+    return n === 3 ? "active" : "done";
+  };
+
+  const pill =
+    mode === "connect"
+      ? staged
+        ? t("wizard.pillLinkSent")
+        : t("wizard.pillConnect")
+      : mode === "sign-in"
+        ? t("wizard.pillSignIn")
+        : t("wizard.pillConnected");
+
+  const finish = async (action) => {
+    await action();
+    onBack?.();
+  };
+
+  return (
+    <div
+      className="min-h-screen flex items-start justify-center p-6"
+      style={{ backgroundColor: "var(--bg-secondary)" }}
+    >
+      <div className="w-full max-w-3xl flex flex-col gap-5 py-4">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {mode === "connect" && onBack && (
+              <Button
+                type="button"
+                intent="secondary"
+                onClick={onBack}
+                aria-label={t("wizard.backToOptions")}
+              >
+                ←
+              </Button>
+            )}
+            <div className="min-w-0">
+              <h1 className="ui-type-headline-md truncate" style={headingStyle}>
+                {t("wizard.title")}
+              </h1>
+              <p className="ui-type-body-sm m-0" style={{ color: "var(--ui-on-surface-variant)" }}>
+                {t("wizard.subtitle")}
+              </p>
+            </div>
+          </div>
+          <span className="ui-type-label-sm" style={pillStyle}>
+            <span
+              className="rounded-full"
+              style={{ width: 8, height: 8, background: "var(--ui-primary)" }}
+              aria-hidden="true"
+            />
+            {pill}
+          </span>
+        </header>
+
+        <nav
+          aria-label={t("wizard.stepsLabel")}
+          className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded"
+          style={{
+            background: "var(--ui-surface-container)",
+            border: "1px solid var(--ui-outline-variant)",
+          }}
+        >
+          <ol className="contents">
+            <StepRow
+              n={1}
+              state={stepState(1)}
+              label={t("wizard.step1")}
+              sub={t("wizard.step1Sub")}
+            />
+            <StepRow
+              n={2}
+              state={stepState(2)}
+              label={t("wizard.step2")}
+              sub={t("wizard.step2Sub")}
+            />
+            <StepRow
+              n={3}
+              state={stepState(3)}
+              label={t("wizard.step3")}
+              sub={t("wizard.step3Sub")}
+            />
+          </ol>
+        </nav>
+
+        <section
+          aria-label={t("wizard.panelLabel")}
+          className="flex flex-col gap-4 p-5 rounded"
+          style={{
+            background: "var(--ui-surface-container-low, var(--ui-surface-container))",
+            border: "1px solid var(--ui-outline-variant)",
+          }}
+        >
+          {mode === "connect" && step === 1 && (
+            <StorageWizardConfigStep
+              draft={draft}
+              onDraftChange={setDraft}
+              onContinue={(config) => {
+                setStagedConfig(config);
+                setStep(2);
+              }}
+            />
+          )}
+          {mode === "connect" && step === 2 && stagedConfig && (
+            <StorageWizardLoginStep
+              flow="connect"
+              connect={staged}
+              onConnectSignIn={(email) => stageAndSend(stagedConfig, email)}
+            />
+          )}
+          {mode === "sign-in" && (
+            <>
+              <ValidatedConfigCard store={activeStore} />
+              <StorageWizardLoginStep
+                flow="active"
+                signIn={signIn}
+                onSendSignInLink={sendSignInLink}
+              />
+            </>
+          )}
+          {mode === "merge" && (
+            <>
+              <ValidatedConfigCard store={activeStore} />
+              <StorageWizardMergeStep
+                mergeAsk={mergeAsk}
+                activeStore={activeStore}
+                onUploadAnyway={() => finish(uploadPrevious)}
+                onLeaveUntouched={() => finish(leaveCloudUntouched)}
+                onDisconnect={() => finish(() => disconnect(showMessage))}
+              />
+            </>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};
+
+export default StorageWizard;
