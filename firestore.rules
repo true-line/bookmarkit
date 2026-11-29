@@ -1,0 +1,21 @@
+rules_version = '2';
+
+// BookmarkIt's Firestore rules (#360 requirement 7): the project is treated as
+// single-user — the app exposes no sharing and no second account — and these
+// rules keep every signed-in account to its own subtree, whatever the app
+// does. Deploy with `firebase deploy --only firestore` (firebase.json wires
+// this file), or paste the text into Firebase console → Firestore → Rules;
+// the wizard's config step carries both the text and the link.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // The whole store lives under artifacts/<appId>/users/<uid>/bookmarks.
+    match /artifacts/{appId}/users/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+    // Everything else is closed, including the root: a collection the app
+    // never reads must also be one it can never be made to write.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
