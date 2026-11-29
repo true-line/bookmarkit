@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, waitFor } from "@testing-library/react";
 import { useBookmarkStore } from "./useBookmarkStore.js";
 
@@ -31,6 +31,13 @@ const observe = (showMessage = () => {}) => {
 
 beforeEach(() => {
   getStore.mockReset();
+  // #361: the hook refuses to open the local store without the bookmarks API,
+  // so these tests stand in the extension environment it targets.
+  globalThis.chrome = { bookmarks: {} };
+});
+
+afterEach(() => {
+  delete globalThis.chrome;
 });
 
 describe("useBookmarkStore opening the collection (#18)", () => {

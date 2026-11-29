@@ -59,10 +59,14 @@ const observe = (showMessage = () => {}) => {
 beforeEach(() => {
   getStore.mockReset();
   localStorage.clear();
+  // #361: the hook refuses to open the local store without the bookmarks API,
+  // so these tests stand in the extension environment it targets.
+  globalThis.chrome = { bookmarks: {} };
 });
 
 afterEach(() => {
   clearSignInEmail();
+  delete globalThis.chrome;
 });
 
 describe("useBookmarkStore's sign-in states (#369)", () => {

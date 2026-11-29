@@ -30,6 +30,11 @@ const EXISTING = {
 
 function mockChrome(tab) {
   globalThis.chrome = {
+    bookmarks: {
+      // #361: the hook refuses to open the local store without the bookmarks
+      // API, so the popup's tests stand in the extension environment.
+      getTree: vi.fn().mockResolvedValue([]),
+    },
     tabs: {
       query: vi.fn().mockResolvedValue(tab ? [tab] : []),
       create: vi.fn(),
