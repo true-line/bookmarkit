@@ -755,8 +755,8 @@ something saved yesterday has not been ignored.
   `identitytoolkit.googleapis.com` (the passwordless sign-in round trip),
   `securetoken.googleapis.com` (session token refresh), and
   `firebaseinstallations.googleapis.com` (the SDK's installation id). Nothing else leaves the
-  machine, and none of this runs unless a cloud store is connected (see
-  [Firebase](#firebase-optional)).
+  machine, and none of this runs unless a cloud store is connected
+  (see [Firebase](#firebase-optional))
 - API keys you enter in Options are saved to localStorage in your browser
 - LLM calls are made from your browser to providers you select
 - Site icons: no icon is fetched over the network unless you turn on “Load site icons from the web”
