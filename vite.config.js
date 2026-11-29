@@ -25,35 +25,48 @@ export default defineConfig(({ mode }) => {
           popup: resolve(__dirname, "popup.html"),
         },
         output: {
-          manualChunks: {
-            // React runtime — stable, cache-friendly. 'react-dom/client' is a distinct
-            // module id from 'react-dom'; without it listed, the react-dom runtime lands
-            // in whichever shared chunk Rollup synthesizes instead of here.
-            "react-vendor": ["react", "react-dom", "react-dom/client"],
-            // Firebase split by sub-package so each chunk stays under 500 kB.
-            // #369: the store signs in through 'firebase/auth/web-extension',
-            // which is a distinct module id from 'firebase/auth' — the same
-            // trap as 'react-dom' vs 'react-dom/client' above — so both are
-            // named or the auth runtime would land in a synthesized chunk.
-            "firebase-app": ["firebase/app"],
-            "firebase-auth": ["firebase/auth", "firebase/auth/web-extension"],
-            "firebase-firestore": ["firebase/firestore"],
-            // three.js is only reachable through dynamic imports (the 3D brand
-            // mark and empty-state stack), so this chunk never loads with the app
-            // or the popup — naming it keeps it out of the synthesized chunks.
-            three: ["three"],
-            // #224 joins three.js in the load-on-demand club: the whole AI SDK
-            // layer — core, provider packages, and the zod runtime they validate
-            // against — is reachable only through llm/aiVendor.js's dynamic
-            // import, so this chunk never loads at startup. Naming it keeps it
-            // out of the synthesized chunks and its cost visible in build logs.
-            "ai-vendor": [
-              "ai",
-              "zod",
-              "@ai-sdk/google",
-              "@ai-sdk/openai",
-              "@ai-sdk/openai-compatible",
-            ],
+          // #362: the function form, not the object form. The object form pins
+          // the listed module ids only, and Rollup's CommonJS interop helper
+          // (getDefaultExportFromCjs) was synthesized at the top of ai-vendor —
+          // the shared chunk's JSX runtime imports it, so the shared chunk
+          // statically depended on ai-vendor and both entries inherited a
+          // modulepreload for 795 KB the popup never calls. Returning
+          // undefined for everything else keeps shared helpers in the
+          // synthesized chunks; scripts/check-chunk-laziness.mjs, run by
+          // build:chrome, fails the build if a lazy chunk ever becomes
+          // statically reachable from an entry again.
+          manualChunks(id) {
+            // Whole packages by path: a package's internals follow its entry
+            // into the named chunk, which is where the object form's ids put
+            // them anyway. Everything unlisted stays undefined.
+            const packages = [
+              // React runtime — stable, cache-friendly. Matching the react-dom
+              // directory puts 'react-dom' and 'react-dom/client' (distinct
+              // module ids of one package) in the same vendor chunk.
+              ["react-vendor", /node_modules\/(?:react|react-dom|scheduler)\//u],
+              // Firebase split by sub-package so each chunk stays under 500 kB.
+              // The @firebase/* internals follow the firebase/* entry that
+              // imports them. #369 signs in through firebase/auth/web-extension,
+              // which lives in the same auth package as firebase/auth.
+              ["firebase-app", /node_modules\/(?:@firebase\/app|firebase\/app)\//u],
+              ["firebase-auth", /node_modules\/(?:@firebase\/auth|firebase\/auth)\//u],
+              [
+                "firebase-firestore",
+                /node_modules\/(?:@firebase\/firestore|firebase\/firestore)\//u,
+              ],
+              // three.js is only reachable through dynamic imports (the 3D brand
+              // mark and empty-state stack) — naming it keeps its cost visible
+              // in build logs and out of the synthesized chunks.
+              ["three", /node_modules\/three\//u],
+              // #224 puts the whole AI SDK layer — core, provider packages, and
+              // the zod runtime they validate against — in a chunk reachable
+              // only through llm/aiVendor.js's dynamic import.
+              ["ai-vendor", /node_modules\/(?:ai|zod|@ai-sdk\/[^/]+)\//u],
+            ];
+            for (const [chunk, pattern] of packages) {
+              if (pattern.test(id)) return chunk;
+            }
+            return undefined;
           },
         },
       },

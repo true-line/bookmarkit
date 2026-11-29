@@ -922,6 +922,11 @@ the endpoint and shows only what it serves; no model name is hardcoded, so a
 provider without a chosen model refuses locally with a message instead of
 failing on a request. The SDK itself is reached only through a dynamic import
 of `llm/aiVendor.js` on the first generation call, so startup never parses it.
+The invariant is enforced, not just stated: `scripts/check-chunk-laziness.mjs`,
+run by `build:chrome` after the Vite build, fails the build when a lazy vendor
+chunk (`ai-vendor`, `three`, or the Firebase chunks) is statically reachable
+from either entry — the shape `manualChunks`'s object form accidentally
+produced once, through Rollup's shared CJS interop helper (#362).
 Provider failure falls back to ordinary bookmark search; persistence is still
 performed only by a store operation initiated by application behavior.
 
