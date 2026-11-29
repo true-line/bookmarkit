@@ -294,6 +294,24 @@ export const dialogMessages = {
     staleCopyDetail: "Could not refresh bookmarks, so this is the last loaded copy. {detail}",
   },
 
+  // FirebaseSignIn — Firebase mode's passwordless sign-in screen (#369). The
+  // wizard's step 2 standing alone; its `{detail}` slots carry the provider's
+  // own error code.
+  signIn: {
+    emailLabel: "Email address",
+    emailPlaceholder: "you@example.com",
+    heading: "Sign in to Firebase Sync",
+    intro:
+      "This BookmarkIt build stores bookmarks in your Firebase project. Sign in with a one-time email link — there is no password — and the same account reaches the same bookmarks from any browser.",
+    pending:
+      "Sign-in link sent to {email}. Check your inbox and open the link on this device to finish signing in.",
+    refused:
+      "That sign-in link can't be used — it may have expired, been opened already, or belong to another address. Send a new link and open it to try again. {detail}",
+    sendFailed: "The link couldn't be sent. {detail}",
+    sendLink: "Email me a sign-in link",
+    sending: "Sending…",
+  },
+
   // utils/bookmarkUndo.js — the label of each undo entry, as the toast offers it
   undo: {
     add: "Undo add",
