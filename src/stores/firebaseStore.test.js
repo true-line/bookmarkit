@@ -583,3 +583,145 @@ describe("firebaseStore parity with the local stores (#359)", () => {
     }
   });
 });
+
+// #369: the account is a passwordless email link. Nothing signs in anonymously
+// unless explicitly asked, init() says when it is waiting for sign-in and when
+// a link was refused, and the email rides the round trip in the app's own
+// storage — not the SDK's web-localStorage default.
+describe("firebaseStore passwordless sign-in (#369)", () => {
+  beforeEach(() => {
+    sdk.auth.length = 0;
+    sdk.snapshots.length = 0;
+    sdk.paths.length = 0;
+    sdk.docs.length = 0;
+    sdk.writes = 0;
+    sdk.seq = 0;
+    sdk.sentLinks.length = 0;
+    sdk.completedLinks.length = 0;
+    sdk.signIn = () => Promise.resolve();
+    sdk.completeLink = () => Promise.resolve();
+    sdk.sendLink = () => Promise.resolve();
+    localStorage.clear();
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("refuses to open with no session and no link, without signing in anonymously", async () => {
+    sdk.signIn = vi.fn(() => Promise.resolve());
+    const store = createFirebaseStore({ firebaseConfig: { apiKey: "k" }, appId: "app" });
+
+    const init = store.init();
+    init.catch(() => {});
+    await answerAuth(null);
+
+    await expect(init).rejects.toMatchObject({ code: SIGN_IN_REQUIRED });
+    expect(sdk.signIn).not.toHaveBeenCalled();
+    // The default collection path must never be built without a user (#18).
+    expect(sdk.paths.some((path) => path.includes("null"))).toBe(false);
+  });
+
+  it("re-opens when a session arrives after the sign-in signal, without a reload", async () => {
+    const store = createFirebaseStore({ firebaseConfig: { apiKey: "k" }, appId: "app" });
+    const emissions = [];
+    store.subscribe((all) => emissions.push(all));
+
+    const init = store.init();
+    init.catch(() => {});
+    await answerAuth(null);
+    await expect(init).rejects.toMatchObject({ code: SIGN_IN_REQUIRED });
+
+    // The signal left the auth observer registered: the emailed link
+    // completing in another tab, or a restored session, still opens the store.
+    await answerAuth({ uid: "user-2" });
+
+    expect(emissions).toEqual([[]]);
+    expect(sdk.paths).toContain("artifacts/app/users/user-2/bookmarks");
+    await expect(store.list()).resolves.toEqual([]);
+  });
+
+  it("signs in anonymously only when explicitly asked", async () => {
+    sdk.signIn = vi.fn(() => Promise.resolve());
+    const store = newStore();
+
+    const init = store.init();
+    await answerAuth(null);
+    expect(sdk.signIn).toHaveBeenCalled();
+    await answerAuth({ uid: "anon-user" });
+    await init;
+
+    expect(sdk.paths).toContain("artifacts/app/users/anon-user/bookmarks");
+  });
+
+  it("sends the link with the saved address and a continueUrl back to this app", async () => {
+    const store = await initialized();
+
+    await store.sendSignInLink("reader@example.test");
+
+    expect(sdk.sentLinks).toHaveLength(1);
+    const { email, settings } = sdk.sentLinks[0];
+    expect(email).toBe("reader@example.test");
+    expect(settings.handleCodeInApp).toBe(true);
+    // The link must land back on the full app's page, whatever origin runs it.
+    expect(settings.url).toBe(new URL("index.html", window.location.href).toString());
+    expect(savedSignInEmail()).toBe("reader@example.test");
+  });
+
+  it("clears the saved address when no link could be sent", async () => {
+    const store = await initialized();
+    sdk.sendLink = () => Promise.reject(new Error("auth/network-request-failed"));
+
+    await expect(store.sendSignInLink("reader@example.test")).rejects.toThrow(
+      /network-request-failed/u
+    );
+
+    expect(savedSignInEmail()).toBeNull();
+  });
+
+  it("completes a landed link and clears the saved address", async () => {
+    landSignInLink();
+    saveSignInEmail("reader@example.test");
+    const store = createFirebaseStore({ firebaseConfig: { apiKey: "k" }, appId: "app" });
+
+    const init = store.init();
+    await answerAuth({ uid: "user-3" });
+    await init;
+
+    expect(sdk.completedLinks).toEqual([
+      { email: "reader@example.test", url: window.location.href },
+    ]);
+    expect(savedSignInEmail()).toBeNull();
+    expect(sdk.paths).toContain("artifacts/app/users/user-3/bookmarks");
+  });
+
+  it("refuses a link that fails to complete, keeping the saved address", async () => {
+    landSignInLink();
+    saveSignInEmail("reader@example.test");
+    sdk.completeLink = () => Promise.reject(new Error("auth/invalid-action-code"));
+    const store = createFirebaseStore({ firebaseConfig: { apiKey: "k" }, appId: "app" });
+
+    const init = store.init();
+    init.catch(() => {});
+
+    await expect(init).rejects.toMatchObject({
+      code: SIGN_IN_LINK_REFUSED,
+      cause: expect.objectContaining({ message: "auth/invalid-action-code" }),
+    });
+    // The refusal screen names the address the user typed, so it survives.
+    expect(savedSignInEmail()).toBe("reader@example.test");
+  });
+
+  it("refuses a landed link whose requesting address was never saved", async () => {
+    landSignInLink();
+    const store = createFirebaseStore({ firebaseConfig: { apiKey: "k" }, appId: "app" });
+
+    const init = store.init();
+    init.catch(() => {});
+
+    await expect(init).rejects.toMatchObject({ code: SIGN_IN_LINK_REFUSED });
+    expect(sdk.completedLinks).toHaveLength(0);
+  });
+
+  it("ends the session on signOut", async () => {
+    const store = await initialized();
+    await expect(store.signOut()).resolves.toBeUndefined();
+  });
+});
