@@ -91,6 +91,27 @@ describe("check-chunk-laziness (#362)", () => {
     expect(violations).toEqual(["index.html: statically reaches ai-vendor-4.js"]);
   });
 
+  it("reads HTML tags regardless of case, as the spec allows", () => {
+    // CodeQL's bad-html-filtering-regexp nit (#362): HTML tag and attribute
+    // names are case-insensitive, so the gate must not lean on Vite's output
+    // happening to be lowercase.
+    const dist = buildDist(
+      {
+        "index.html": `<SCRIPT TYPE="module" CROSSORIGIN SRC="./assets/main-1.js"></SCRIPT>
+          <LINK REL="modulepreload" HREF="./assets/ai-vendor-4.js">`,
+        "popup.html": `<SCRIPT TYPE="module" SRC="./assets/popup-4.js"></SCRIPT>`,
+      },
+      {
+        "assets/main-1.js": "export default null;",
+        "assets/popup-4.js": "export default null;",
+        "assets/ai-vendor-4.js": "export default null;",
+      }
+    );
+
+    const { violations } = analyzeDist(dist);
+    expect(violations).toEqual(["index.html: statically reaches ai-vendor-4.js"]);
+  });
+
   it("fails when a statically imported chunk imports a lazy chunk", () => {
     const dist = buildDist(
       {

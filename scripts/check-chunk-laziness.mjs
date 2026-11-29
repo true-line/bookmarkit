@@ -35,19 +35,22 @@ const ENTRIES = ["index.html", "popup.html"];
 const lazyChunkPattern = (name) => new RegExp(`^${name}-[A-Za-z0-9_-]+\\.js$`, "u");
 
 // Every chunk the entry HTML pulls eagerly: script tags with a module type and
-// modulepreload links. A lazy chunk named here is already too much.
+// modulepreload links. A lazy chunk named here is already too much. The HTML
+// tag and attribute patterns are case-insensitive (CodeQL, bad-html-filtering-
+// regexp): HTML is case-insensitive by spec, and the gate must not depend on
+// Vite's own output happening to be lowercase.
 function htmlChunkRefs(html) {
   const refs = [];
-  for (const tag of html.matchAll(/<script\b[^>]*>/gu)) {
+  for (const tag of html.matchAll(/<script\b[^>]*>/giu)) {
     const tagText = tag[0];
-    if (!/type\s*=\s*["']module["']/u.test(tagText)) continue;
-    const src = tagText.match(/\bsrc\s*=\s*["']([^"']+)["']/u);
+    if (!/type\s*=\s*["']module["']/iu.test(tagText)) continue;
+    const src = tagText.match(/\bsrc\s*=\s*["']([^"']+)["']/iu);
     if (src) refs.push(src[1]);
   }
-  for (const tag of html.matchAll(/<link\b[^>]*>/gu)) {
+  for (const tag of html.matchAll(/<link\b[^>]*>/giu)) {
     const tagText = tag[0];
-    if (!/rel\s*=\s*["']modulepreload["']/u.test(tagText)) continue;
-    const href = tagText.match(/\bhref\s*=\s*["']([^"']+)["']/u);
+    if (!/rel\s*=\s*["']modulepreload["']/iu.test(tagText)) continue;
+    const href = tagText.match(/\bhref\s*=\s*["']([^"']+)["']/iu);
     if (href) refs.push(href[1]);
   }
   return refs;
