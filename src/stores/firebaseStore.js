@@ -228,8 +228,11 @@ export function createFirebaseStore({
       if (!firebaseConfig) throw new Error("firebaseConfig required");
       // A signal rejection leaves the store instance alive for sendSignInLink()
       // and for the observer below, so a re-init must not trip Firebase's
-      // duplicate-app error.
-      app ??= initializeApp(firebaseConfig);
+      // duplicate-app error. #360: the app is named after the project — two
+      // store instances can be alive in one page (the adopted connection and
+      // the store being left, read for the merge decision), and initializeApp
+      // throws duplicate-app for two different configs under one name.
+      app ??= initializeApp(firebaseConfig, firebaseConfig.projectId || undefined);
       auth = getAuth(app);
       db = getFirestore(app);
       if (typeof location !== "undefined" && isSignInWithEmailLink(auth, location.href)) {
