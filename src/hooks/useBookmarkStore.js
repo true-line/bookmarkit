@@ -6,6 +6,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { getMessages } from "../i18n/index.js";
+import { SIGN_IN_LINK_REFUSED, SIGN_IN_REQUIRED, savedSignInEmail } from "../stores/signIn.js";
 import { getStore, STORE_TYPES } from "../stores/index.js";
 import { inverseOf } from "../utils/bookmarkUndo.js";
 import { previousValuesFor } from "../utils/bulkEdit.js";
@@ -18,6 +19,20 @@ const initialAuthToken =
 
 /**
  * @typedef {{ total: number, done: number } | null} ImportProgress
+ */
+
+/**
+ * #369: Why the app is not showing a collection. Null once the store has been
+ * read — including on the local stores, which never set it. `required` is the
+ * store's own no-session signal; `pending` names the address a sign-in link
+ * was sent to; `refused` is a link that failed to complete, carrying the
+ * store's code and the address the round trip saved (the one the user typed
+ * before the link landed back in the app).
+ * @typedef {{
+ *   status: "required" | "pending" | "refused",
+ *   code: string | null,
+ *   email: string | null,
+ * } | null} SignInState
  */
 
 /**
@@ -60,7 +75,14 @@ export function useBookmarkStore(recordUndo) {
   // "loaded and empty", which is a legitimate state a user can write into.
   const [loadError, setLoadError] = useState(null);
   const [importProgress, setImportProgress] = useState(null); // UX-06
+  // #369: Firebase mode's sign-in states. Null whenever a collection is on
+  // screen — the local stores leave it that way for their whole life.
+  const [signIn, setSignIn] = useState(null);
   const storeRef = useRef(null);
+  // #369: The store behind a sign-in state. Its init() has run and its backend
+  // listeners are live — only a session is missing — so the sign-in screen's
+  // one action talks to it, and its subscription still carries the first read.
+  const signInStoreRef = useRef(null);
 
   // The current list, read when a write needs to know what it is about to
   // replace. A dependency on `bookmarks` would rebuild every write on every
@@ -86,6 +108,7 @@ export function useBookmarkStore(recordUndo) {
      */
     (showMessage) => {
       let cancelled = false;
+      let opened = false;
       let unsub;
       (async () => {
         const preferred =
@@ -110,7 +133,56 @@ export function useBookmarkStore(recordUndo) {
             );
           },
         });
-        await s.init();
+        // Subscribed before init() on purpose (#369): the store's first real
+        // read announces itself through this subscription, which is how a
+        // session arriving after a sign-in state — the emailed link completing
+        // in another tab — opens the collection without a reload.
+        const publish = (all) => {
+          if (cancelled) return;
+          if (!opened) {
+            opened = true;
+            // #18: The store becomes writable only once it has been read.
+            // Publishing it before the first read meant a rejected read left
+            // the app on an empty list that every write path was happy to add
+            // to — the announcement above follows a read, whatever path
+            // carried it here.
+            storeRef.current = s;
+            // The sign-in state is over: the published storeRef owns the store
+            // from here, so the mount cleanup releases it exactly once.
+            signInStoreRef.current = null;
+            setSignIn(null);
+            setIsLoading(false);
+          }
+          setBookmarks(all);
+        };
+        unsub = s.subscribe(publish);
+        try {
+          await s.init();
+        } catch (error) {
+          if (error?.code === SIGN_IN_REQUIRED || error?.code === SIGN_IN_LINK_REFUSED) {
+            // A signal, not a failure (#369): the app shows its sign-in
+            // screens — no toast, and nothing is written, because the store is
+            // only published once a session's first read arrives above. The
+            // instance stays reachable for sendSignInLink() meanwhile.
+            signInStoreRef.current = s;
+            setSignIn({
+              status: error.code === SIGN_IN_LINK_REFUSED ? "refused" : "required",
+              code: error.code,
+              // A refused link is the tail of a round trip, so the address
+              // that requested it is what the screen keeps showing.
+              email: savedSignInEmail(),
+            });
+            if (cancelled) {
+              s.teardown?.();
+              signInStoreRef.current = null;
+            }
+            return;
+          }
+          // #18's contract holds for genuine failures: nothing published, and
+          // no later push can publish a store whose first read failed.
+          unsub?.();
+          throw error;
+        }
         // #19: An unmount during init still has to release the store's backend
         // listeners, which init() has already registered by this point. Until the
         // read below publishes it, this is the only reference to it — the cleanup
@@ -119,20 +191,7 @@ export function useBookmarkStore(recordUndo) {
           s.teardown?.();
           return;
         }
-        const data = await s.list();
-        if (cancelled) {
-          s.teardown?.();
-          return;
-        }
-        // #18: The store becomes writable only once it has been read. Publishing
-        // it before the first read meant a rejected read left the app on an
-        // empty list that every write path was happy to add to.
-        storeRef.current = s;
-        setBookmarks(data);
-        setIsLoading(false);
-        unsub = s.subscribe((all) => {
-          if (!cancelled) setBookmarks(all);
-        });
+        publish(await s.list());
       })().catch((error) => {
         if (cancelled) return;
         // #18: Without this the failure was an unhandled rejection and isLoading
@@ -149,10 +208,48 @@ export function useBookmarkStore(recordUndo) {
         unsub?.();
         storeRef.current?.teardown?.();
         storeRef.current = null;
+        // #369: the store behind a sign-in state is still this mount's to
+        // release. Its auth observer deliberately outlives init(), so an
+        // unmount while the sign-in screens show must reach it too — a kept
+        // observer could otherwise open a subscription for an abandoned store.
+        signInStoreRef.current?.teardown?.();
+        signInStoreRef.current = null;
       };
     },
     []
   );
+
+  // #369: The sign-in screen's one action, aimed at the store whose init saw
+  // the sign-in signal. Resolving moves the hook to its pending state; the
+  // rejection is the screen's to explain.
+  const sendSignInLink = useCallback(async (email) => {
+    const s = signInStoreRef.current;
+    if (!s?.sendSignInLink) {
+      throw new Error(getMessages()("store.notInitialized"));
+    }
+    await s.sendSignInLink(email);
+    setSignIn({ status: "pending", code: null, email });
+  }, []);
+
+  // #369: End the session and return to the sign-in screens. The list on
+  // screen belongs to the account that just left, so nothing of it — the store
+  // included, with its subscription against that account's rules — survives
+  // the call. Surfacing it in the UI is part 2 of #360; the local stores have
+  // no session and quietly ignore this.
+  const signOut = useCallback(async () => {
+    const s = storeRef.current || signInStoreRef.current;
+    if (!s?.signOut) return;
+    try {
+      await s.signOut();
+    } finally {
+      s.teardown?.();
+      storeRef.current = null;
+      signInStoreRef.current = null;
+      setBookmarks([]);
+      setIsLoading(false);
+      setSignIn({ status: "required", code: null, email: null });
+    }
+  }, []);
 
   const saveBookmark = useCallback(
     async (bookmarkToSave, showMessage) => {
@@ -286,8 +383,11 @@ export function useBookmarkStore(recordUndo) {
     isLoading,
     loadError,
     importProgress,
+    signIn,
     storeRef,
     init,
+    sendSignInLink,
+    signOut,
     deleteBookmark,
     persistSortedOrder,
     ...writes,

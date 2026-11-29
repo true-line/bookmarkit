@@ -165,6 +165,24 @@ describe("QuickAdd popup (#51)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open BookmarkIt" }));
     expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://abc/index.html" });
   });
+
+  // #369: the popup cannot host the sign-in round trip — the emailed link has
+  // to land back in the full app — so it points there instead of a form.
+  it("says to sign in from the full app when the store waits for sign-in", async () => {
+    // One rejection: mockClear leaves implementations standing, so a lasting
+    // one would bleed into the suites after this one.
+    store.init.mockRejectedValueOnce(
+      Object.assign(new Error("No Firebase session"), { code: "store/sign-in-required" })
+    );
+    mockChrome({ title: "Example Page", url: "https://example.com/page" });
+    render(<QuickAdd />);
+
+    await waitFor(() =>
+      expect(screen.getByText(/signed out of its cloud bookmarks/u)).toBeInTheDocument()
+    );
+    expect(screen.queryByRole("button", { name: "Save Bookmark" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open BookmarkIt" })).toBeInTheDocument();
+  });
 });
 
 // #245: the popup renders the quick-add mockup's recipes through the unified

@@ -1,11 +1,17 @@
 // Firebase implementation conforming to the common store interface
 import { initializeApp } from "firebase/app";
+// #369: the web-extension entry point is the one Firebase documents for code
+// running in an extension; the browser firebase/auth build is not used anywhere.
 import {
   getAuth,
+  isSignInWithEmailLink,
+  onAuthStateChanged,
+  sendSignInLinkToEmail,
   signInAnonymously,
   signInWithCustomToken,
-  onAuthStateChanged,
-} from "firebase/auth";
+  signInWithEmailLink,
+  signOut,
+} from "firebase/auth/web-extension";
 import {
   getFirestore,
   enableIndexedDbPersistence,
@@ -20,6 +26,30 @@ import {
 } from "firebase/firestore";
 import { chunk, MAX_FIRESTORE_BATCH_OPS } from "./batching.js";
 import { sortBookmarksByField } from "./bookmarkSort.js";
+import {
+  SIGN_IN_LINK_REFUSED,
+  SIGN_IN_REQUIRED,
+  clearSignInEmail,
+  saveSignInEmail,
+  savedSignInEmail,
+} from "./signIn.js";
+
+const signInRequired = () => {
+  const error = new Error(
+    "No Firebase session, and this page's URL carries no sign-in link to complete one."
+  );
+  error.code = SIGN_IN_REQUIRED;
+  return error;
+};
+
+const signInLinkRefused = (cause) => {
+  const error = new Error(
+    `The sign-in link could not be completed: ${cause?.message || cause || "it was refused"}.`
+  );
+  error.code = SIGN_IN_LINK_REFUSED;
+  error.cause = cause;
+  return error;
+};
 
 // #358: Firestore's orderBy() is also an existence filter — a document that
 // lacks the ordered field is silently dropped from the result. create() and
@@ -40,14 +70,25 @@ const byPositionThenTitle = (a, b) => {
 
 /**
  * @param {object} options
+ * @param {boolean} [options.allowAnonymous] Ask for an anonymous session when
+ *   there is no user and no link. #369: the account is a passwordless email
+ *   link — an anonymous account lives and dies with one browser profile — so
+ *   nothing but an explicit request (the tests) may sign in anonymously.
  * @param {(error: Error) => void} [options.onError] Reports a failure that
  *   happens after init has resolved — a dropped subscription, say — which has no
  *   call to reject.
  */
-export function createFirebaseStore({ firebaseConfig, appId, initialAuthToken, onError }) {
+export function createFirebaseStore({
+  firebaseConfig,
+  appId,
+  initialAuthToken,
+  allowAnonymous = false,
+  onError,
+}) {
   let listeners = new Set();
   let unsubSnapshot = null;
   let unsubAuth = null;
+  let app = null;
   let db = null;
   let auth = null;
   let userId = null;
@@ -57,6 +98,9 @@ export function createFirebaseStore({ firebaseConfig, appId, initialAuthToken, o
   // read — DESIGN.md's "one write, one notification, whatever its size",
   // which the chrome store keeps the same way.
   let writeDepth = 0;
+  // #369: set when init settled on a sign-in signal, so the still-registered
+  // auth observer knows a session arriving later must open the collection.
+  let authObserverSawSignal = false;
 
   const notify = (all) => listeners.forEach((cb) => cb(all));
 
@@ -101,66 +145,24 @@ export function createFirebaseStore({ firebaseConfig, appId, initialAuthToken, o
     }
   };
 
-  const api = {
-    async init() {
-      if (!firebaseConfig) throw new Error("firebaseConfig required");
-      const app = initializeApp(firebaseConfig);
-      auth = getAuth(app);
-      db = getFirestore(app);
-      await new Promise((resolve, reject) => {
-        let settled = false;
-        // #18: Sign-in failure used to resolve with userId still null, and every
-        // later call then built the path artifacts/<appId>/users/null/bookmarks
-        // and threw. Fail init instead, so the caller can say what happened.
-        //
-        // #19: the listener lives in unsubAuth rather than a local, because both
-        // ways of settling leave init without ever seeing a user, and a teardown
-        // that could not reach it would leak it.
-        const settle = (error) => {
-          if (settled) return;
-          settled = true;
-          unsubAuth?.();
-          unsubAuth = null;
-          if (error) reject(new Error(`Firebase sign-in failed: ${error?.message || error}`));
-          else resolve();
-        };
-        unsubAuth = onAuthStateChanged(
-          auth,
-          async (user) => {
-            if (user) {
-              userId = user.uid;
-              settle();
-              return;
-            }
-            try {
-              if (initialAuthToken) await signInWithCustomToken(auth, initialAuthToken);
-              else await signInAnonymously(auth);
-              // Success re-enters this callback with a user.
-            } catch (error) {
-              settle(error);
-            }
-          },
-          settle
-        );
-        // The observer may have fired before the unsubscribe existed.
-        if (settled) {
-          unsubAuth?.();
-          unsubAuth = null;
-        }
-      });
-      // PERF-04: Enable offline persistence so the app works without network on startup.
-      try {
-        await enableIndexedDbPersistence(db);
-      } catch (e) {
-        if (e.code === "failed-precondition") {
-          // Multiple tabs open — persistence only works in one tab at a time.
-          console.warn("Firestore offline persistence unavailable: multiple tabs open.");
-        } else if (e.code === "unimplemented") {
-          // Browser does not support IndexedDB.
-          console.warn("Firestore offline persistence unavailable: browser unsupported.");
-        }
+  // The open tail: everything after a session exists. Announces the collection
+  // it read, so a subscriber that joined while the store was waiting for a
+  // sign-in (#369) receives the list the same way a write would announce one.
+  const openCollection = async () => {
+    // PERF-04: Enable offline persistence so the app works without network on startup.
+    try {
+      await enableIndexedDbPersistence(db);
+    } catch (e) {
+      if (e.code === "failed-precondition") {
+        // Multiple tabs open — persistence only works in one tab at a time.
+        console.warn("Firestore offline persistence unavailable: multiple tabs open.");
+      } else if (e.code === "unimplemented") {
+        // Browser does not support IndexedDB.
+        console.warn("Firestore offline persistence unavailable: browser unsupported.");
       }
-      // PERF-04: Subscribe to changes with error handler to detect auth/rules failures
+    }
+    // PERF-04: Subscribe to changes with error handler to detect auth/rules failures
+    if (!unsubSnapshot) {
       unsubSnapshot = onSnapshot(
         collectionRef(),
         (snapshot) => {
@@ -181,6 +183,119 @@ export function createFirebaseStore({ firebaseConfig, appId, initialAuthToken, o
           onError?.(error);
         }
       );
+    }
+    try {
+      notify(await readAll());
+    } catch (error) {
+      // A session but no readable collection (refusing rules, say). The
+      // subscription reports it; the announcement dying with it must not take
+      // the late-arrival open down with a rejection nothing can catch.
+      console.error("Firestore read after sign-in failed:", error);
+      onError?.(error);
+    }
+  };
+
+  // #369: The emailed link is the round trip's second half. Completing it is
+  // what turns "waiting for sign-in" into a session, on the load that carries
+  // the link back into the app.
+  const completeSignInLink = async () => {
+    const email = savedSignInEmail();
+    // signInWithEmailLink() compares the link against the address that
+    // requested it, so a link whose address is gone — a reload elsewhere, a
+    // cleared store — is a refused round trip, not a retryable failure.
+    if (!email) throw signInLinkRefused(new Error("the email that requested it was not saved"));
+    try {
+      await signInWithEmailLink(auth, email, location.href);
+    } catch (cause) {
+      // Single-use and unforgiving: expired, already opened, or issued to
+      // another address. The saved email stays — the refusal screen names it,
+      // and the next send overwrites it.
+      throw signInLinkRefused(cause);
+    }
+    // The round trip is over; the address must not outlive it. Neither may the
+    // URL's consumed link parameters: a reload of this tab would otherwise be
+    // identified as another sign-in attempt with no address to complete it —
+    // the refusal — even though the session is now persisted. The reload lands
+    // on a clean URL and opens on the session instead.
+    clearSignInEmail();
+    if (typeof history !== "undefined") {
+      history.replaceState(history.state, "", new URL("index.html", location.href).toString());
+    }
+  };
+
+  const api = {
+    async init() {
+      if (!firebaseConfig) throw new Error("firebaseConfig required");
+      // A signal rejection leaves the store instance alive for sendSignInLink()
+      // and for the observer below, so a re-init must not trip Firebase's
+      // duplicate-app error.
+      app ??= initializeApp(firebaseConfig);
+      auth = getAuth(app);
+      db = getFirestore(app);
+      if (typeof location !== "undefined" && isSignInWithEmailLink(auth, location.href)) {
+        await completeSignInLink();
+      }
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        // #18: Sign-in failure used to resolve with userId still null, and every
+        // later call then built the path artifacts/<appId>/users/null/bookmarks
+        // and threw. Fail init instead, so the caller can say what happened.
+        //
+        // #19: the listener lives in unsubAuth rather than a local, because both
+        // ways of settling leave init without ever seeing a user, and a teardown
+        // that could not reach it would leak it.
+        const settle = (error) => {
+          if (settled) return;
+          settled = true;
+          authObserverSawSignal = false;
+          unsubAuth?.();
+          unsubAuth = null;
+          if (error) reject(new Error(`Firebase sign-in failed: ${error?.message || error}`));
+          else resolve();
+        };
+        // The signal path rejects init but keeps listening: when a session
+        // arrives — the emailed link completing in another tab, or a restored
+        // one — the store opens itself and announces the collection.
+        const settleWithSignal = (signal) => {
+          if (settled) return;
+          settled = true;
+          authObserverSawSignal = true;
+          reject(signal);
+        };
+        unsubAuth = onAuthStateChanged(
+          auth,
+          async (user) => {
+            if (user) {
+              userId = user.uid;
+              if (settled && authObserverSawSignal) {
+                await openCollection();
+                return;
+              }
+              settle();
+              return;
+            }
+            try {
+              if (initialAuthToken) await signInWithCustomToken(auth, initialAuthToken);
+              else if (allowAnonymous) await signInAnonymously(auth);
+              else {
+                settleWithSignal(signInRequired());
+                return;
+              }
+              // Success re-enters this callback with a user.
+            } catch (error) {
+              settle(error);
+            }
+          },
+          settle
+        );
+        // The observer may have fired before the unsubscribe existed — but a
+        // signal that settled init stays registered for the late-arrival open.
+        if (settled && !authObserverSawSignal) {
+          unsubAuth?.();
+          unsubAuth = null;
+        }
+      });
+      await openCollection();
     },
     async list() {
       return readAll();
@@ -297,6 +412,31 @@ export function createFirebaseStore({ firebaseConfig, appId, initialAuthToken, o
       const list = await this.list();
       const orderedIds = sortBookmarksByField(list, { sortBy, order }).map((b) => b.id);
       await this.reorderBookmarks(orderedIds);
+    },
+    // #369: the first half of the passwordless round trip. Firebase emails a
+    // link whose continueUrl is this page (the extension's index.html), so the
+    // action handler lands back where init() can complete the sign-in. The
+    // address is saved for exactly that round trip and not in the SDK's own
+    // web-localStorage slot, which init() does not read.
+    async sendSignInLink(email) {
+      if (!auth) throw new Error("firebaseConfig required");
+      const actionCodeSettings = {
+        url: new URL("index.html", location.href).toString(),
+        handleCodeInApp: true,
+      };
+      saveSignInEmail(email);
+      try {
+        await sendSignInLinkToEmail(auth, email, actionCodeSettings);
+      } catch (error) {
+        // No link went out, so there is no round trip to keep the address for.
+        clearSignInEmail();
+        throw error;
+      }
+    },
+    // #369: exposed for the signed-in state the hook offers; surfacing it in
+    // the UI (the wizard's Disconnect) is part 2 of #360.
+    async signOut() {
+      await signOut(auth);
     },
   };
 

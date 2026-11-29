@@ -60,6 +60,7 @@ import { useSidebarViewport } from "../hooks/useSidebarViewport.js";
 import { useMessages } from "../i18n/index.js";
 
 import ErrorBoundary from "./ErrorBoundary.jsx";
+import FirebaseSignIn from "./FirebaseSignIn.jsx";
 import HelpModal from "./HelpModal";
 import MessageModal from "./MessageModal";
 import BookmarkForm from "./BookmarkForm";
@@ -131,8 +132,10 @@ const BookmarkApp = () => {
     isLoading,
     loadError,
     importProgress,
+    signIn,
     storeRef,
     init,
+    sendSignInLink,
     saveBookmark,
     deleteBookmarks,
     saveAllBookmarks,
@@ -1335,6 +1338,14 @@ const BookmarkApp = () => {
   );
 
   // ─── Render ──────────────────────────────────────────────────────────────────
+  // #369: Firebase mode without a session is a sign-in screen — not an empty
+  // collection, and not the load-error screen, whose retry could not succeed.
+  // Nothing is written while it shows: the store is only published once a
+  // session's first read arrives through the hook's subscription.
+  if (signIn) {
+    return <FirebaseSignIn signIn={signIn} onSendSignInLink={sendSignInLink} />;
+  }
+
   if (isLoading) {
     return (
       <div
