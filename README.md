@@ -288,34 +288,59 @@ export default defineConfig({
       // apiKey: process.env.VITE_GEMINI_API_KEY,
       // model: 'gemini-2.0-flash'
     }),
-    __use_firebase__: JSON.stringify(false),
-    __firebase_config: JSON.stringify(undefined),
-    __app_id: JSON.stringify("bookmarkit"),
-    __initial_auth_token: JSON.stringify(undefined),
   },
 });
 ```
 
-If you set **use_firebase** to true, also provide a valid __firebase_config (see Firebase section).
+The Firebase store is not set this way — BookmarkIt's own `vite.config.js` wires it from the
+gitignored `.env.local`, described in the Firebase section below.
 
 ## Firebase (optional)
 
-The app can use Firebase (Cloud Firestore) instead of local storage.
+The app can use Firebase (Cloud Firestore) instead of local storage. The store is chosen at build
+time from the gitignored `.env.local` — real provider configuration is never committed to the
+repository, so a build without `.env.local` is the local-only build.
 
-Steps:
+Setup:
 
-1. Create a Firebase project and enable Firestore
-2. Grab your web app config:
-   - apiKey, authDomain, projectId, etc.
-3. Provide it at build time:
-   - Set **use_firebase**: true
-   - Set __firebase_config: the JSON stringified Firebase config
-4. Rebuild and run
+1. Create a Firebase project and enable Firestore.
+2. Enable **Email link (passwordless) sign-in**: Firebase console → Authentication → Sign-in method
+   → Email/Password → turn on "Email link (passwordless) sign-in". The Email/Password provider must
+   be enabled even though no password is ever used; the first completed link creates the account, so
+   there is no separate sign-up step.
+3. Authorize the extension's origin: Authentication → Settings → Authorized domains → add
+   `chrome-extension://<extension-id>`. The emailed link lands back in the extension through the
+   project's own action handler (`https://<projectId>.firebaseapp.com/__/auth/action`), which
+   Firebase provisions for every project and which checks its destination against this list —
+   nothing new is hosted and no redirect service is needed.
+4. Put the web app config (Project settings → Your apps → SDK setup and configuration) into
+   `.env.local` in the repository root:
 
-Auth:
+   ```dotenv
+   VITE_USE_FIREBASE=true
+   # The web app config, as one line of JSON:
+   VITE_FIREBASE_CONFIG='{"apiKey":"AIza…","authDomain":"<project>.firebaseapp.com","projectId":"<project>","storageBucket":"<project>.appspot.com","messagingSenderId":"…","appId":"1:…:web:…"}'
+   # The collection path segment bookmarks live under:
+   VITE_FIREBASE_APP_ID=bookmarkit
+   # Optional: a custom token minted by your own server, instead of the email-link flow:
+   # VITE_FIREBASE_AUTH_TOKEN=
+   ```
 
-- The code exposes an optional __initial_auth_token if you want to inject an auth token at boot.
-- If you don’t provide auth, your store module may default to anonymous or local. See your store implementation for details.
+5. `npm run build:chrome`, then load `dist/` as unpacked. `npm run dev` is also a build — re-run it
+   and reload the extension after any change.
+
+Sign-in:
+
+- Passwordless email link only, through `firebase/auth/web-extension` — the entry point Firebase
+  documents for extension code. There is no password anywhere and no anonymous fallback: the app
+  asks for an email, Firebase sends a one-time link, and opening it signs in. The first completed
+  link creates the account. A link that has expired or was already opened is answered with a sign-in
+  screen that offers a new link, never with the app's load-error screen.
+- The email address is kept by the app for exactly the round trip — completing the link requires the
+  same address that requested it — and is cleared once the link completes.
+- The session is the Firebase SDK's own persisted one: it survives a reload, and the same email in
+  another browser profile reaches the same bookmarks.
+- The toolbar popup cannot host the round trip, so it says to sign in from the full app.
 
 Data model:
 
