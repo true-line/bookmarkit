@@ -17,7 +17,6 @@ import { STORE_TYPES, getStore } from "../stores/index.js";
 import {
   clearStoreChoice,
   clearStoreDraft,
-  readStoreChoice,
   resolveStoreChoice,
   writeStoreChoice,
 } from "../stores/storeSetting.js";
@@ -133,27 +132,29 @@ export function useBookmarkStore(recordUndo) {
 
   // The collection the connection is leaving, for the merge decision (#360
   // requirement 6). Reading never writes, so nothing touches the store being
-  // left; a store that cannot be read is one nothing uploads from.
+  // left; a store that cannot be read is one nothing uploads from. The
+  // temporary store is torn down however the read ends (#19) — a failed merge
+  // read must not leak a backend instance.
   const readPreviousCollection = useCallback(async (previousChoice) => {
+    let previous = null;
     try {
       if (previousChoice?.type === STORE_TYPES.FIREBASE) {
-        const previous = await getStore(STORE_TYPES.FIREBASE, {
+        previous = await getStore(STORE_TYPES.FIREBASE, {
           firebaseConfig: previousChoice.firebaseConfig,
           appId: previousChoice.appId,
         });
         await previous.init();
         const list = await previous.list();
-        previous.teardown?.();
         return list;
       }
       if (typeof chrome === "undefined" || !chrome.bookmarks) return [];
-      const previous = await getStore(STORE_TYPES.LOCAL, {});
+      previous = await getStore(STORE_TYPES.LOCAL, {});
       await previous.init?.();
-      const list = await previous.list();
-      previous.teardown?.();
-      return list;
+      return await previous.list();
     } catch {
       return [];
+    } finally {
+      previous?.teardown?.();
     }
   }, []);
 
@@ -187,6 +188,10 @@ export function useBookmarkStore(recordUndo) {
           // the app on an empty list that every write path was happy to add
           // to — the announcement follows a read, whatever path carried it.
           storeRef.current = s;
+          // The published store may be the very instance a sign-in state held
+          // (a late session arriving after #369's signal). Ownership moves to
+          // storeRef alone, so the release tears it down exactly once.
+          if (signInStoreRef.current === s) signInStoreRef.current = null;
           setSignIn(null);
           setIsLoading(false);
         }
