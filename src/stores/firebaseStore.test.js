@@ -683,17 +683,41 @@ describe("firebaseStore passwordless sign-in (#369)", () => {
   it("completes a landed link and clears the saved address", async () => {
     landSignInLink();
     saveSignInEmail("reader@example.test");
+    const landedUrl = window.location.href;
     const store = createFirebaseStore({ firebaseConfig: { apiKey: "k" }, appId: "app" });
 
     const init = store.init();
     await answerAuth({ uid: "user-3" });
     await init;
 
-    expect(sdk.completedLinks).toEqual([
-      { email: "reader@example.test", url: window.location.href },
-    ]);
+    expect(sdk.completedLinks).toEqual([{ email: "reader@example.test", url: landedUrl }]);
     expect(savedSignInEmail()).toBeNull();
     expect(sdk.paths).toContain("artifacts/app/users/user-3/bookmarks");
+    // The consumed link parameters are gone from the URL: a reload of this tab
+    // would otherwise be identified as another sign-in attempt with no address
+    // to complete it — the refusal — despite the persisted session.
+    expect(window.location.pathname).toBe("/index.html");
+    expect(window.location.search).toBe("");
+  });
+
+  it("opens on the persisted session when the link-handling tab reloads", async () => {
+    landSignInLink();
+    saveSignInEmail("reader@example.test");
+    const store = createFirebaseStore({ firebaseConfig: { apiKey: "k" }, appId: "app" });
+    const init = store.init();
+    await answerAuth({ uid: "user-4" });
+    await init;
+
+    // The reload: a clean URL (the completion stripped the consumed params) and
+    // the SDK's persisted session, so no second completion is attempted.
+    const reloaded = createFirebaseStore({ firebaseConfig: { apiKey: "k" }, appId: "app" });
+    const reloadedInit = reloaded.init();
+    await answerAuth({ uid: "user-4" });
+    await reloadedInit;
+
+    expect(sdk.completedLinks).toHaveLength(1);
+    expect(sdk.paths).toContain("artifacts/app/users/user-4/bookmarks");
+    await expect(reloaded.list()).resolves.toEqual([]);
   });
 
   it("refuses a link that fails to complete, keeping the saved address", async () => {

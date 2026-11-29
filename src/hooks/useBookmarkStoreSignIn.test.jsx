@@ -97,6 +97,29 @@ describe("useBookmarkStore's sign-in states (#369)", () => {
     expect(seen.current.storeRef.current).toBeNull();
   });
 
+  it("tears down the kept store when the sign-in screens unmount", async () => {
+    const store = signalStore({ initError: requiredError() });
+    getStore.mockResolvedValue(store);
+
+    const seen = { current: null };
+    const Probe = () => {
+      const s = useBookmarkStore();
+      seen.current = s;
+      useEffect(() => s.init(), []);
+      return null;
+    };
+    const view = render(<Probe />);
+    await waitFor(() => expect(seen.current.signIn).toMatchObject({ status: "required" }));
+    expect(store.teardown).not.toHaveBeenCalled();
+
+    // The kept store's auth observer deliberately outlives init(), so the
+    // unmount must reach it too — a kept observer could otherwise open a
+    // subscription for an abandoned store instance.
+    view.unmount();
+
+    expect(store.teardown).toHaveBeenCalled();
+  });
+
   it("answers a refused link with the refusal code and the saved address", async () => {
     saveSignInEmail("reader@example.test");
     const store = signalStore({ initError: refusedError() });

@@ -147,6 +147,9 @@ export function useBookmarkStore(recordUndo) {
             // to — the announcement above follows a read, whatever path
             // carried it here.
             storeRef.current = s;
+            // The sign-in state is over: the published storeRef owns the store
+            // from here, so the mount cleanup releases it exactly once.
+            signInStoreRef.current = null;
             setSignIn(null);
             setIsLoading(false);
           }
@@ -169,7 +172,10 @@ export function useBookmarkStore(recordUndo) {
               // that requested it is what the screen keeps showing.
               email: savedSignInEmail(),
             });
-            if (cancelled) s.teardown?.();
+            if (cancelled) {
+              s.teardown?.();
+              signInStoreRef.current = null;
+            }
             return;
           }
           // #18's contract holds for genuine failures: nothing published, and
@@ -202,6 +208,12 @@ export function useBookmarkStore(recordUndo) {
         unsub?.();
         storeRef.current?.teardown?.();
         storeRef.current = null;
+        // #369: the store behind a sign-in state is still this mount's to
+        // release. Its auth observer deliberately outlives init(), so an
+        // unmount while the sign-in screens show must reach it too — a kept
+        // observer could otherwise open a subscription for an abandoned store.
+        signInStoreRef.current?.teardown?.();
+        signInStoreRef.current = null;
       };
     },
     []

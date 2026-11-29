@@ -212,8 +212,15 @@ export function createFirebaseStore({
       // and the next send overwrites it.
       throw signInLinkRefused(cause);
     }
-    // The round trip is over; the address must not outlive it.
+    // The round trip is over; the address must not outlive it. Neither may the
+    // URL's consumed link parameters: a reload of this tab would otherwise be
+    // identified as another sign-in attempt with no address to complete it —
+    // the refusal — even though the session is now persisted. The reload lands
+    // on a clean URL and opens on the session instead.
     clearSignInEmail();
+    if (typeof history !== "undefined") {
+      history.replaceState(history.state, "", new URL("index.html", location.href).toString());
+    }
   };
 
   const api = {
