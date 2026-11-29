@@ -54,16 +54,16 @@ function htmlChunkRefs(html) {
 }
 
 // Static import edges of a built chunk, with dynamic imports masked first so
-// an `import("./lazy.js")` is never read as the static `import "./lazy.js"`.
+// an `import("./lazy.js")` is never read as the static `import "./lazy.js``.
 // Re-exports (`export … from "./x.js"`) are static edges too.
 export function staticImports(source) {
   const masked = source.replace(
-    /import\(\s*(["'])((?:\.\/|\.\.\/)[^"']+)​\1\s*\)/gu,
+    /import\(\s*(["'])((?:\.\/|\.\.\/)[^"']+)\1\s*\)/gu,
     "DYNAMIC_IMPORT"
   );
   const edges = [];
   for (const match of masked.matchAll(
-    /(?:^|[^\w$])(?:import|from)\s*(["'])((?:\.\/|\.\.\/)[^"]+)\1/gu
+    /(?:^|[^\w$])(?:import|from)\s*(["'])((?:\.\/|\.\.\/)[^"']+)\1/gu
   )) {
     edges.push(match[2]);
   }
