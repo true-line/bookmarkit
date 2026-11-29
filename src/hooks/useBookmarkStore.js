@@ -268,6 +268,15 @@ export function useBookmarkStore(recordUndo) {
 
       (async () => {
         let choice = await resolveStoreChoice();
+        // #360: when a staged draft outranks everything, the store the session
+        // is about to leave is what the choice would be WITHOUT the draft —
+        // the committed one, the build-time default, or the local composite.
+        // Captured now: the adoption below must see it even when there is no
+        // committed bm_store (a build-time deployment), where readStoreChoice()
+        // alone would lose the Firebase collection being left.
+        const underlyingChoice = choice.staged
+          ? await resolveStoreChoice({ skipDraft: true })
+          : null;
         setStoreUnavailable(Boolean(choice.apiMissing));
         if (choice.apiMissing) {
           // #361: no bookmarks API and no cloud store configured. Terminal —
@@ -277,6 +286,42 @@ export function useBookmarkStore(recordUndo) {
           return;
         }
 
+        // #360: adoption. The setting is committed only now — sign-in and the
+        // first read have both succeeded. Shared by the direct path (the link
+        // already landed on this load) and the late path (the link completing
+        // in another tab, announced through the staged attempt's subscription)
+        // so both commit, clear, and put the merge question the same way.
+        const adoptStaged = async (store, firstRead) => {
+          const committed = await writeStoreChoice({
+            type: STORE_TYPES.FIREBASE,
+            firebaseConfig: choice.firebaseConfig,
+            appId: choice.appId,
+          });
+          if (!committed) {
+            // The store is live for this mount, but the choice could not be
+            // saved — a reload would fall back to the previous store. Keep the
+            // draft (the retry happens then) and say so rather than silently
+            // demoting the connection.
+            showMessage?.(getMessages()("wizard.commitSaveFailed"), "error");
+            return;
+          }
+          await clearStoreDraft();
+          const previous = await readPreviousCollection(underlyingChoice);
+          // Requirement 6: into an empty cloud store the collection being
+          // left uploads automatically; a cloud store that already holds
+          // bookmarks stops the flow and asks. Either way the store being
+          // left is only ever read.
+          if (firstRead.length === 0 && previous.length > 0) {
+            await store.bulkAdd(previous);
+          } else if (firstRead.length > 0 && previous.length > 0) {
+            setMergeAsk({
+              cloudCount: firstRead.length,
+              previousCount: previous.length,
+              previous,
+            });
+          }
+        };
+
         // #360 requirement 3: a staged connection becomes active only after
         // the link is completed AND a first read has succeeded. The first
         // read is the connection test here — a refused read (bad config,
@@ -284,6 +329,7 @@ export function useBookmarkStore(recordUndo) {
         // store left active and the cause named.
         let stagedAttempt = null;
         let stagedRead = null;
+        let awaitingLink = false;
         if (choice.staged) {
           let attempt = null;
           try {
@@ -295,8 +341,16 @@ export function useBookmarkStore(recordUndo) {
             // Subscribed before init() for the same reason openChoice does it:
             // a session arriving after the sign-in signal — the emailed link
             // completing in another tab — publishes the collection through
-            // this subscription, and the attempt becomes the active store.
-            unsub = attempt.subscribe((all) => publish(attempt, all));
+            // this subscription, and the first emission it carries runs the
+            // SAME adoption as the direct path below (commit, clear, merge
+            // question) instead of leaving the draft staged forever.
+            unsub = attempt.subscribe((all) => {
+              publish(attempt, all);
+              if (awaitingLink && !cancelled) {
+                awaitingLink = false;
+                void adoptStaged(attempt, all);
+              }
+            });
             await attempt.init();
             stagedRead = await attempt.list();
             stagedAttempt = attempt;
@@ -305,7 +359,9 @@ export function useBookmarkStore(recordUndo) {
               // The link has not landed yet — it may still be sitting in the
               // inbox. Keep the draft and the attempt (its auth observer is
               // what re-opens when a session arrives); the wizard's step 2
-              // offers a new link. The subscription above stays live.
+              // offers a new link. The subscription above stays live and now
+              // carries the adoption with it.
+              awaitingLink = true;
               signInStoreRef.current = attempt;
               setActiveStore({
                 type: STORE_TYPES.FIREBASE,
@@ -358,30 +414,8 @@ export function useBookmarkStore(recordUndo) {
 
         if (cancelled) return;
 
-        // #360: adoption. The setting is committed only now — sign-in and the
-        // first read have both succeeded.
-        if (choice.staged) {
-          const previousChoice = await readStoreChoice();
-          await writeStoreChoice({
-            type: STORE_TYPES.FIREBASE,
-            firebaseConfig: choice.firebaseConfig,
-            appId: choice.appId,
-          });
-          await clearStoreDraft();
-          const previous = await readPreviousCollection(previousChoice);
-          // Requirement 6: into an empty cloud store the collection being
-          // left uploads automatically; a cloud store that already holds
-          // bookmarks stops the flow and asks. Either way the store being
-          // left is only ever read.
-          if (firstRead.length === 0 && previous.length > 0) {
-            await storeRef.current?.bulkAdd(previous);
-          } else if (firstRead.length > 0 && previous.length > 0) {
-            setMergeAsk({
-              cloudCount: firstRead.length,
-              previousCount: previous.length,
-              previous,
-            });
-          }
+        if (choice.staged && stagedAttempt) {
+          await adoptStaged(stagedAttempt, firstRead);
         }
       })().catch((error) => {
         if (cancelled) return;
