@@ -4,6 +4,7 @@ import { useDebounce } from "../hooks/useDebounce.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { useSidebarViewport } from "../hooks/useSidebarViewport.js";
 import KeyEncryptionSection from "./KeyEncryptionSection.jsx";
+import StorageSection from "./StorageSection.jsx";
 import { BackIcon } from "./icons.jsx";
 import { Button, IconButton, InputField, Modal, Typography } from "../design-system/index.js";
 import { useMessages } from "../i18n/index.js";
@@ -266,6 +267,10 @@ const OptionsModal = ({
   webMcpEnabled = false,
   webMcpAvailable = false,
   onWebMcpEnabledChange,
+  // #360: the Storage section reads the active store and launches the wizard
+  // page; both live outside this dialog (decomposed, do-not-grow).
+  activeStore = null,
+  onOpenStorageWizard,
   onClose,
 }) => {
   const t = useMessages();

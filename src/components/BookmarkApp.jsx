@@ -60,7 +60,8 @@ import { useSidebarViewport } from "../hooks/useSidebarViewport.js";
 import { useMessages } from "../i18n/index.js";
 
 import ErrorBoundary from "./ErrorBoundary.jsx";
-import FirebaseSignIn from "./FirebaseSignIn.jsx";
+import StorageWizard from "./StorageWizard.jsx";
+import StoreFallbackScreen from "./StoreFallbackScreen.jsx";
 import HelpModal from "./HelpModal";
 import MessageModal from "./MessageModal";
 import BookmarkForm from "./BookmarkForm";
@@ -133,9 +134,15 @@ const BookmarkApp = () => {
     loadError,
     importProgress,
     signIn,
+    activeStore,
+    storeUnavailable,
+    mergeAsk,
     storeRef,
     init,
+    disconnect,
     sendSignInLink,
+    uploadPrevious,
+    leaveCloudUntouched,
     saveBookmark,
     deleteBookmarks,
     saveAllBookmarks,
@@ -216,6 +223,9 @@ const BookmarkApp = () => {
   const [isDeleting, setIsDeleting] = useState(false); // UX-09
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
+  // #360: the Storage wizard page, launched from Options; sign-in and merge
+  // modes render without this flag, off the hook's own states.
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [isHeaderVisible, setIsHeaderVisible] = useState(true);
   // #283: which chrome is mounted follows the viewport, not a preference. From
   // `lg` the navigation sidebar is a fixed rail. #294: below it the same rail
@@ -1338,12 +1348,57 @@ const BookmarkApp = () => {
   );
 
   // ─── Render ──────────────────────────────────────────────────────────────────
-  // #369: Firebase mode without a session is a sign-in screen — not an empty
-  // collection, and not the load-error screen, whose retry could not succeed.
-  // Nothing is written while it shows: the store is only published once a
-  // session's first read arrives through the hook's subscription.
+  // #369/#360: Firebase mode without a session is the wizard's step 2 — not
+  // an empty collection, and not the load-error screen, whose retry could not
+  // succeed. Nothing is written while it shows: the store is only published
+  // once a session's first read arrives through the hook's subscription.
   if (signIn) {
-    return <FirebaseSignIn signIn={signIn} onSendSignInLink={sendSignInLink} />;
+    return (
+      <StorageWizard
+        mode="sign-in"
+        signIn={signIn}
+        activeStore={activeStore}
+        sendSignInLink={sendSignInLink}
+        showMessage={showCustomMessage}
+      />
+    );
+  }
+
+  // #360 requirement 6: a completed connection that found the cloud store
+  // non-empty stops the flow here — the wizard's step 3 asks, and the
+  // collection waits behind the answer either way.
+  if (mergeAsk) {
+    return (
+      <StorageWizard
+        mode="merge"
+        activeStore={activeStore}
+        mergeAsk={mergeAsk}
+        uploadPrevious={uploadPrevious}
+        leaveCloudUntouched={leaveCloudUntouched}
+        disconnect={disconnect}
+        showMessage={showCustomMessage}
+      />
+    );
+  }
+
+  // #361: the web build has no bookmark API and no cloud store configured.
+  // Terminal — the screen offers the two ways out instead of a retry.
+  if (storeUnavailable) {
+    return <StoreFallbackScreen onConnectCloud={() => setWizardOpen(true)} />;
+  }
+
+  // #360: the wizard page from Options. The connection it stages is adopted
+  // by the hook on the load the emailed link lands in; reopening afterwards
+  // is the hook's business.
+  if (wizardOpen) {
+    return (
+      <StorageWizard
+        mode="connect"
+        activeStore={activeStore}
+        showMessage={showCustomMessage}
+        onBack={() => setWizardOpen(false)}
+      />
+    );
   }
 
   if (isLoading) {
@@ -1838,6 +1893,11 @@ const BookmarkApp = () => {
             webMcpEnabled={webMcpEnabled}
             webMcpAvailable={webMcpAvailable}
             onWebMcpEnabledChange={setWebMcpEnabled}
+            activeStore={activeStore}
+            onOpenStorageWizard={() => {
+              setIsOptionsOpen(false);
+              setWizardOpen(true);
+            }}
             onClose={() => setIsOptionsOpen(false)}
           />
         )}

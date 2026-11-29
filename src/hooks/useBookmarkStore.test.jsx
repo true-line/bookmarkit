@@ -12,6 +12,7 @@ beforeEach(() => {
 afterEach(() => {
   delete globalThis.chrome;
 });
+
 // A store that remembers what it was told, so a test can ask what the undo of a
 // write actually did rather than what it claimed it would do.
 let store;
