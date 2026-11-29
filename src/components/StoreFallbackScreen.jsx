@@ -43,7 +43,7 @@ const StoreFallbackScreen = ({ onConnectCloud }) => {
           </p>
         </div>
         <div className="flex flex-col gap-2">
-          <Button intent="primary onClickOnConnectCloudButton" onClick={onConnectCloud}>
+          <Button intent="primary" onClick={onConnectCloud}>
             {t("storeFallback.connectCloud")}
           </Button>
           <a
