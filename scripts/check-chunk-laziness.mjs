@@ -58,7 +58,7 @@ function htmlChunkRefs(html) {
 // Re-exports (`export … from "./x.js"`) are static edges too.
 export function staticImports(source) {
   const masked = source.replace(
-    /import\(\s*(["'])((?:\.\/|\.\.\/)[^"]+)\1\s*\)/gu,
+    /import\(\s*(["'])((?:\.\/|\.\.\/)[^"']+)​\1\s*\)/gu,
     "DYNAMIC_IMPORT"
   );
   const edges = [];
