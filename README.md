@@ -318,8 +318,8 @@ Setup, in your own Firebase console:
    own action handler (`https://<projectId>.firebaseapp.com/__/auth/action`), which Firebase
    provisions for every project and which checks its destination against this list — nothing new is
    hosted and no redirect service is needed.
-4. Deploy the rules so each account reaches only its own bookmarks: `firebase deploy -- only
-   firestore` (the repository ships `firebase.json` + `firestore.rules`), or paste the rules text
+4. Deploy the rules so each account reaches only its own bookmarks: `firebase deploy --only
+firestore` (the repository ships `firebase.json` + `firestore.rules`), or paste the rules text
    from the wizard into Firestore → Rules.
 
 Connecting:
@@ -331,10 +331,10 @@ Connecting:
   config is stored with it — never a credential, the session is the Firebase SDK's own persisted
   one). **Disconnect** in the wizard's step 3 returns to This device without deleting anything from
   the cloud store.
-- The merge: if the adopted cloud store is **empty**, the collection this browser holds uploads
-  automatically once sign-in and the first read have succeeded; if it already holds bookmarks, the
-  wizard stops and asks — upload anyway, or leave the cloud collection untouched. Either way the
-  store being left is only ever read.
+- Requirement of the merge: if the adopted cloud store is **empty**, the collection this browser
+  holds uploads automatically once sign-in and the first read have succeeded; if it already holds
+  bookmarks, the wizard stops and asks — upload anyway, or leave the cloud collection untouched.
+  Either way the store being left is only ever read.
 - There is no password anywhere and no anonymous fallback. A link that has expired or was already
   opened is answered with the wizard's step 2 offering a new link, never with the app's load-error
   screen. There is no password to reset: send a new link to the same email, and never delete the
