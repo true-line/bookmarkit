@@ -15,6 +15,9 @@
 // features that need it are all waiting on a model's answer anyway, so a
 // once-per-session module load disappears inside the network round-trip.
 // Discovery never loads it — picking a model is the step that comes first.
+// The laziness is enforced by scripts/check-chunk-laziness.mjs in
+// build:chrome, which fails the build when an entry reaches the chunk
+// statically (#362).
 
 import { PLAN_JSON_SCHEMA } from "./normalize.js";
 

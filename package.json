@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite build --mode development",
     "build": "vite build",
-    "build:chrome": "vite build && node scripts/build-chrome.js",
+    "build:chrome": "vite build && node scripts/check-chunk-laziness.mjs && node scripts/build-chrome.js",
     "preview": "vite preview",
     "storybook": "storybook dev -p 6006",
     "build:storybook": "storybook build",

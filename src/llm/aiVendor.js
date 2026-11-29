@@ -4,7 +4,10 @@
 // six functions below, so the barrel's unused surface (streaming UI, tools,
 // speech, telemetry) does not reach the bundle. `llm/index.js` loads this
 // module dynamically on the first generation call, so the vendor chunk costs
-// nothing at startup and still ships in its shaken form.
+// nothing at startup and still ships in its shaken form. That laziness is a
+// gate, not a hope: scripts/check-chunk-laziness.mjs (run by build:chrome)
+// fails the build if the chunk becomes statically reachable from an entry
+// again (#362).
 
 import { generateText, Output, jsonSchema } from "ai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
