@@ -76,9 +76,10 @@ export const filterByRating = (params = {}, list) => {
 
 export const sortBookmarks = (sortBy, order, list) => {
   const ord = (order || "asc").toLowerCase();
+  const key = sortBy === "folder" ? "folderId" : sortBy;
   return [...list].sort((a, b) => {
-    let valA = a[sortBy];
-    let valB = b[sortBy];
+    let valA = a[key];
+    let valB = b[key];
     if (valA === undefined || valA === null) valA = "";
     if (valB === undefined || valB === null) valB = "";
     if (typeof valA === "number" && typeof valB === "number") {

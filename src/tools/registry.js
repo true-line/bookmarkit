@@ -1,0 +1,240 @@
+// Canonical Tool Registry & Policy Gate.
+// Single source of truth consumed by both the WebMCP adapter and the built-in
+// agent runner. Enforces surface visibility, write policies, schema validation,
+// and hard security denylists against secret/permission capabilities.
+
+import { COLLECTION_READ_TOOLS } from "./capabilities/collectionRead.js";
+import { UI_NAVIGATION_TOOLS } from "./capabilities/uiNavigation.js";
+import { VIEWS_MANAGE_TOOLS } from "./capabilities/viewsManage.js";
+import {
+  ERROR_CODES,
+  RISK_TIERS,
+  SURFACES,
+  WRITE_POLICIES,
+  errorResult,
+  validateAgainstSchema,
+} from "./schema.js";
+
+export const TOOLSET_METADATA = Object.freeze([
+  {
+    id: "collection.read",
+    label: "Collection Read",
+    description: "Search bookmarks, inspect details/stats, list folders and tags, read UI state.",
+    defaultEnabled: { builtin: true, webmcp: true },
+  },
+  {
+    id: "ui.navigation",
+    label: "UI & Navigation",
+    description:
+      "Adjust filters, navigate views/dialogs, change layout, manage selection, open bookmarks.",
+    defaultEnabled: { builtin: true, webmcp: false },
+  },
+  {
+    id: "views.manage",
+    label: "Saved Views",
+    description: "List, apply, save, and delete named views.",
+    defaultEnabled: { builtin: true, webmcp: false },
+  },
+]);
+
+const VALID_RISK_TIERS = new Set(Object.values(RISK_TIERS));
+const VALID_SURFACES = new Set(Object.values(SURFACES));
+const PROPOSE_ALLOWED_RISKS = new Set([
+  RISK_TIERS.READ,
+  RISK_TIERS.UI,
+  RISK_TIERS.PROPOSE,
+  RISK_TIERS.NETWORK,
+]);
+
+const normalizeKey = (value) =>
+  String(value ?? "")
+    .toLowerCase()
+    .replace(/[_-]/gu, "");
+
+export const HARD_DENIED_CAPABILITIES = new Set([
+  "secrets.read",
+  "secrets.write",
+  "llm.apikey",
+  "llm.baseurl",
+  "encryption.manage",
+  "firebase.config",
+  "permissions.manage",
+  "webmcp.toggle",
+  "agent.policy",
+]);
+
+export const HARD_DENIED_PARAM_KEYS = new Set([
+  "apikey",
+  "baseurl",
+  "passphrase",
+  "encryptedblob",
+  "firebaseconfig",
+  "authtoken",
+  "webmcpenabled",
+  "agentpolicy",
+  "writepolicy",
+]);
+
+function checkSchemaKeys(schema, toolName, path) {
+  if (!schema || typeof schema !== "object") return;
+  for (const [key, propSchema] of Object.entries(schema.properties ?? {})) {
+    const fullPath = `${path}.${key}`;
+    if (HARD_DENIED_PARAM_KEYS.has(normalizeKey(key))) {
+      throw new Error(
+        `Tool "${toolName}" parameter "${fullPath}" is blocked by the security denylist.`
+      );
+    }
+    checkSchemaKeys(propSchema, toolName, fullPath);
+  }
+  if (schema.items) checkSchemaKeys(schema.items, toolName, `${path}[]`);
+}
+
+function assertSafeDefinition(def) {
+  if (!def || typeof def.name !== "string" || !def.name) {
+    throw new Error("Tool definition must have a non-empty string name.");
+  }
+  if (!VALID_RISK_TIERS.has(def.risk)) {
+    throw new Error(`Tool "${def.name}" has invalid risk tier "${def.risk}".`);
+  }
+  if (
+    !Array.isArray(def.surfaces) ||
+    def.surfaces.length === 0 ||
+    def.surfaces.some((s) => !VALID_SURFACES.has(s))
+  ) {
+    throw new Error(`Tool "${def.name}" must specify valid surfaces.`);
+  }
+  const normalizedCap = String(def.capability ?? "").toLowerCase();
+  const normalizedToolset = String(def.toolset ?? "").toLowerCase();
+  if (
+    HARD_DENIED_CAPABILITIES.has(normalizedCap) ||
+    HARD_DENIED_CAPABILITIES.has(normalizedToolset)
+  ) {
+    throw new Error(`Capability "${def.capability}" is blocked by the security denylist.`);
+  }
+  checkSchemaKeys(def.inputSchema, def.name, "args");
+}
+
+export function isRiskPermitted(def, writePolicy = WRITE_POLICIES.READ_ONLY) {
+  if (!def || !VALID_RISK_TIERS.has(def.risk)) return false;
+  if (writePolicy === WRITE_POLICIES.READ_ONLY) {
+    return def.risk === RISK_TIERS.READ;
+  }
+  if (writePolicy === WRITE_POLICIES.PROPOSE_ONLY) {
+    if (PROPOSE_ALLOWED_RISKS.has(def.risk)) return true;
+    if (def.risk === RISK_TIERS.WRITE || def.risk === RISK_TIERS.DESTRUCTIVE) {
+      return Boolean(def.supportsPropose || def.allowUnderPropose);
+    }
+    return false;
+  }
+  if (writePolicy === WRITE_POLICIES.DIRECT_WITH_UNDO) {
+    return true;
+  }
+  return false;
+}
+
+function clampArgsForPolicy(def, args, writePolicy) {
+  if (writePolicy !== WRITE_POLICIES.PROPOSE_ONLY || !def.supportsPropose) return args;
+  if (def.risk === RISK_TIERS.DESTRUCTIVE) {
+    return { ...args, mode: "confirm_dialog" };
+  }
+  if (def.risk === RISK_TIERS.WRITE) {
+    return { ...args, mode: "propose" };
+  }
+  return args;
+}
+
+export function createToolRegistry(initialDefinitions = []) {
+  const definitions = new Map();
+
+  const register = (def) => {
+    assertSafeDefinition(def);
+    if (definitions.has(def.name)) {
+      throw new Error(`Duplicate tool registration for "${def.name}".`);
+    }
+    definitions.set(def.name, def);
+  };
+
+  for (const def of initialDefinitions) register(def);
+
+  const listDefinitions = () => [...definitions.values()];
+  const getDefinition = (name) => definitions.get(name) ?? null;
+  const listToolsets = () => TOOLSET_METADATA;
+
+  const resolveTools = ({
+    surface = SURFACES.WEBMCP,
+    enabledToolsets = ["collection.read"],
+    disabledTools = [],
+    writePolicy = WRITE_POLICIES.READ_ONLY,
+  } = {}) => {
+    const allowedToolsets = new Set(enabledToolsets);
+    const blockedTools = new Set(disabledTools);
+    return listDefinitions().filter(
+      (def) =>
+        def.surfaces.includes(surface) &&
+        allowedToolsets.has(def.toolset) &&
+        !blockedTools.has(def.name) &&
+        isRiskPermitted(def, writePolicy)
+    );
+  };
+
+  const executeTool = async (
+    name,
+    rawArgs,
+    {
+      controller,
+      surface = SURFACES.WEBMCP,
+      enabledToolsets = ["collection.read"],
+      disabledTools = [],
+      writePolicy = WRITE_POLICIES.READ_ONLY,
+    } = {}
+  ) => {
+    const def = getDefinition(name);
+    if (!def) {
+      return errorResult(ERROR_CODES.NOT_FOUND, `Unknown tool "${name}".`);
+    }
+    const allowed = resolveTools({ surface, enabledToolsets, disabledTools, writePolicy });
+    if (!allowed.some((candidate) => candidate.name === name)) {
+      return errorResult(
+        ERROR_CODES.POLICY_DENIED,
+        `Tool "${name}" is not permitted on surface "${surface}" under policy "${writePolicy}".`
+      );
+    }
+
+    const validation =
+      typeof def.validate === "function"
+        ? def.validate(rawArgs)
+        : validateAgainstSchema(def.inputSchema, rawArgs);
+
+    if (!validation.valid) {
+      return errorResult(ERROR_CODES.VALIDATION_ERROR, validation.errors.join("; "));
+    }
+
+    const effectiveArgs = clampArgsForPolicy(def, validation.sanitized, writePolicy);
+    try {
+      return await def.execute(effectiveArgs, controller, { surface, writePolicy });
+    } catch (error) {
+      return errorResult(
+        ERROR_CODES.EXECUTION_ERROR,
+        error?.message || `Tool "${name}" execution failed.`,
+        false
+      );
+    }
+  };
+
+  return {
+    register,
+    listDefinitions,
+    getDefinition,
+    listToolsets,
+    resolveTools,
+    executeTool,
+  };
+}
+
+export const BUILTIN_TOOL_DEFINITIONS = [
+  ...COLLECTION_READ_TOOLS,
+  ...UI_NAVIGATION_TOOLS,
+  ...VIEWS_MANAGE_TOOLS,
+];
+
+export const defaultRegistry = createToolRegistry(BUILTIN_TOOL_DEFINITIONS);

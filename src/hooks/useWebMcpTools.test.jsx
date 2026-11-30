@@ -3,9 +3,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { useWebMcpTools, WEBMCP_TOOLS_KEY } from "./useWebMcpTools.js";
 
-// The hook registers on the real global document, which is also where jsdom
-// lives — so the API is stubbed directly on it, before the first render reads
-// availability.
 const installModelContext = () => {
   const registrations = new Map();
   const mc = {
@@ -40,7 +37,7 @@ afterEach(() => {
   tools = undefined;
 });
 
-describe("useWebMcpTools (#212)", () => {
+describe("useWebMcpTools (#212, #395)", () => {
   it("is off and dormant by default, even where the API exists", async () => {
     installModelContext();
     render(<Probe bookmarks={[{ id: "1" }]} />);
@@ -55,7 +52,7 @@ describe("useWebMcpTools (#212)", () => {
     expect(screen.getByTestId("available")).toHaveTextContent("no");
   });
 
-  it("registers both tools once enabled and the store opened cleanly", async () => {
+  it("registers the canonical collection.read tools once enabled and the store opened cleanly", async () => {
     const mc = installModelContext();
     render(<Probe bookmarks={[{ id: "1" }]} />);
 
@@ -64,7 +61,14 @@ describe("useWebMcpTools (#212)", () => {
     });
 
     await waitFor(() =>
-      expect([...mc.registrations.keys()].sort()).toEqual(["list_folders", "search_bookmarks"])
+      expect([...mc.registrations.keys()].sort()).toEqual([
+        "app_get_state",
+        "bookmarks_get",
+        "bookmarks_search",
+        "bookmarks_stats",
+        "folders_list",
+        "tags_list",
+      ])
     );
     expect(localStorage.getItem(WEBMCP_TOOLS_KEY)).toBe("true");
   });
@@ -117,7 +121,6 @@ describe("useWebMcpTools (#212)", () => {
 
   it("reads the persisted setting on mount, from either storage shape", async () => {
     installModelContext();
-    // chrome.storage.local keeps real booleans; localStorage keeps strings.
     globalThis.chrome = {
       storage: {
         local: {
@@ -129,5 +132,32 @@ describe("useWebMcpTools (#212)", () => {
     render(<Probe bookmarks={[{ id: "1" }]} />);
     await waitFor(() => expect(screen.getByTestId("enabled")).toHaveTextContent("on"));
     expect(document.modelContext.registerTool).toHaveBeenCalled();
+  });
+
+  it("aborts the registration signal if a registerTool call rejects mid-registration", async () => {
+    const registrations = new Map();
+    let count = 0;
+    const mc = {
+      registrations,
+      registerTool: vi.fn(async (tool, options = {}) => {
+        count += 1;
+        if (count === 2) throw new Error("quota exceeded");
+        registrations.set(tool.name, { tool, options });
+      }),
+    };
+    Object.defineProperty(document, "modelContext", { value: mc, configurable: true });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    render(<Probe bookmarks={[{ id: "1" }]} />);
+    await act(async () => {
+      tools.setWebMcpEnabled(true);
+    });
+
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    for (const { options } of registrations.values()) {
+      expect(options.signal.aborted).toBe(true);
+    }
+    expect(tools.registeredTools).toEqual([]);
+    warn.mockRestore();
   });
 });

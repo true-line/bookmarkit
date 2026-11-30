@@ -92,5 +92,13 @@ export function useUndoHistory(showMessage) {
     }
   }, [showMessage]);
 
-  return { offered, record, dismiss, undoLast };
+  const getState = useCallback(
+    () => ({
+      depth: stackRef.current.length,
+      topLabel: stackRef.current[0]?.label ?? null,
+    }),
+    []
+  );
+
+  return { offered, record, dismiss, undoLast, getState };
 }
