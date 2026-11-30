@@ -43,6 +43,7 @@ const install = async (bookmarkitChildren) => {
       setDefaultSuggestion: vi.fn(),
     },
     contextMenus: { create: vi.fn(), onClicked: on("menuClicked") },
+    scripting: { executeScript: vi.fn().mockResolvedValue([{ result: "" }]) },
     tabs: {
       create: vi.fn().mockResolvedValue(undefined),
       update: vi.fn().mockResolvedValue(undefined),
@@ -218,44 +219,53 @@ describe("context menu quick add (#52)", () => {
   // one thing quick add could not have worked out for itself.
   it("bookmarks the link, not the page it sits on", async () => {
     const chrome = await install(saved);
+    // #365: Chrome's OnClickData has no link text, so the worker looks the
+    // anchor's text up in the clicked frame at click time.
+    chrome.scripting.executeScript.mockResolvedValue([{ result: "the link text" }]);
 
     await listeners.menuClicked(
       {
         menuItemId: "bookmarkit-quick-add",
         pageUrl: "https://example.test/page",
         linkUrl: "https://linked.test/target",
-        linkText: "the link text",
+        frameId: 3,
       },
-      { url: "https://example.test/page", title: "A page" }
+      { id: 1, url: "https://example.test/page", title: "A page" }
     );
 
     const url = openedUrl(chrome);
     expect(url.searchParams.get("url")).toBe("https://linked.test/target");
     expect(url.searchParams.get("title")).toBe("the link text");
+    expect(chrome.scripting.executeScript).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: { tabId: 1, frameIds: [3] },
+        args: ["https://linked.test/target"],
+      })
+    );
   });
 
   // #365: the selection is the user's, somewhere on the page — the link's own
-  // text (OnClickData.linkText) is its title, not the selection's.
+  // text is its title, not the selection's.
   it("bookmarks the link with its own text, not the page's selection", async () => {
     const chrome = await install(saved);
+    chrome.scripting.executeScript.mockResolvedValue([{ result: "the link text" }]);
 
     await listeners.menuClicked(
       {
         menuItemId: "bookmarkit-quick-add",
         pageUrl: "https://example.test/page",
         linkUrl: "https://linked.test/target",
-        linkText: "the link text",
         selectionText: "words selected elsewhere on the page",
       },
-      { url: "https://example.test/page", title: "A page" }
+      { id: 1, url: "https://example.test/page", title: "A page" }
     );
 
     const url = openedUrl(chrome);
     expect(url.searchParams.get("title")).toBe("the link text");
   });
 
-  // An image link has no text of its own; with no title the popup falls back
-  // to the address.
+  // An image link has no anchor text of its own; with no title the popup falls
+  // back to the address.
   it("leaves a text-less link's title to the popup's fallback", async () => {
     const chrome = await install(saved);
 
@@ -265,10 +275,30 @@ describe("context menu quick add (#52)", () => {
         pageUrl: "https://example.test/page",
         linkUrl: "https://linked.test/cat.jpg",
       },
-      { url: "https://example.test/page", title: "A page" }
+      { id: 1, url: "https://example.test/page", title: "A page" }
     );
 
     const url = openedUrl(chrome);
+    expect(url.searchParams.has("title")).toBe(false);
+  });
+
+  // The frame the menu opened in may have navigated away before the click
+  // lands; the link still gets bookmarked, without a title.
+  it("still bookmarks the link when the page lookup fails", async () => {
+    const chrome = await install(saved);
+    chrome.scripting.executeScript.mockRejectedValue(new Error("frame navigated"));
+
+    await listeners.menuClicked(
+      {
+        menuItemId: "bookmarkit-quick-add",
+        pageUrl: "https://example.test/page",
+        linkUrl: "https://linked.test/target",
+      },
+      { id: 1, url: "https://example.test/page", title: "A page" }
+    );
+
+    const url = openedUrl(chrome);
+    expect(url.searchParams.get("url")).toBe("https://linked.test/target");
     expect(url.searchParams.has("title")).toBe(false);
   });
 

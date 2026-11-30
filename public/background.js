@@ -277,6 +277,34 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
+// Chrome's context-menu OnClickData carries the link's address but never its
+// text (`linkText` is Firefox's menus API, not Chrome's), and the selection is
+// the user's, somewhere on the page — never the link's name (#365). So the
+// title is looked up at click time: the frame the menu opened in is searched
+// for the anchor pointing at the link's address, and that anchor's text is the
+// title. This lookup is the extension's only touch on a visited page, and it
+// runs on an explicit menu click — nothing is injected on load. A link whose
+// anchor cannot be found (the frame navigated, an image link, an anchor with
+// no text) leaves the title empty for the popup's address fallback.
+async function linkTitle(info, tab) {
+  if (!tab?.id) return "";
+  try {
+    const [first] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, frameIds: [info.frameId ?? 0] },
+      func: (linkUrl) => {
+        // This function runs in the page, not in the worker.
+        // eslint-disable-next-line no-undef
+        const anchor = [...document.querySelectorAll("a[href]")].find((a) => a.href === linkUrl);
+        return anchor ? (anchor.innerText || anchor.textContent || "").trim() : "";
+      },
+      args: [info.linkUrl],
+    });
+    return first?.result || "";
+  } catch {
+    return "";
+  }
+}
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== QUICK_ADD_MENU_ID) return;
   const onALink = Boolean(info.linkUrl);
@@ -286,11 +314,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const target = new URL(chrome.runtime.getURL("popup.html"));
   target.searchParams.set("url", url);
   // A link's text is the best title available for it; the page's own title is
-  // wrong for a link and the popup would rather fall back to the address. That
-  // text is OnClickData's linkText — the selection is the user's, somewhere on
-  // the page, not the link's name (#365) — and a link without text (an image
-  // link) leaves the title empty for the popup's address fallback.
-  const title = onALink ? info.linkText || "" : tab?.title || "";
+  // wrong for a link and the popup would rather fall back to the address.
+  const title = onALink ? await linkTitle(info, tab) : tab?.title || "";
   if (title) target.searchParams.set("title", title);
 
   await chrome.windows.create({ url: target.href, type: "popup", width: 400, height: 560 });
