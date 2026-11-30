@@ -23,9 +23,10 @@ import {
   renameFolderPatches,
 } from "../utils/folderTree.js";
 import { askedArchiveKey, recoverable } from "../utils/archiveRecovery.js";
-import { isSearchEnabled } from "../llm/index.js";
-import { isBroken } from "../utils/linkHealth.js";
+import { isProviderReady, isSearchEnabled, resolveProviderOptions } from "../llm/index.js";
+import { isBroken, sweepPatch } from "../utils/linkHealth.js";
 import { fetchUrlStatus } from "../utils/urlStatus.js";
+import { fetchPageMetadata } from "../utils/pageMetadata.js";
 import { acceptedPatches } from "../utils/changeReview.js";
 import { openedPatch } from "../utils/openHistory.js";
 import { currentSmartView, isViewWorthSaving, matchingViewId } from "../utils/smartViews.js";
@@ -48,7 +49,9 @@ import { useSemanticSearch } from "../hooks/useSemanticSearch.js";
 import { useLLMSettings } from "../hooks/useLLMSettings.js";
 import { useAppController } from "../hooks/useAppController.js";
 import { useWebMcpTools } from "../hooks/useWebMcpTools.js";
-import { useTheme } from "../hooks/useTheme.js";
+import { SYSTEM_THEME, useTheme } from "../hooks/useTheme.js";
+import { useLocale } from "../i18n/LocaleProvider.js";
+import { SYSTEM_LOCALE } from "../i18n/locales.js";
 import { useDebounce } from "../hooks/useDebounce.js";
 import { useSmartViews } from "../hooks/useSmartViews.js";
 import { useUndoHistory } from "../hooks/useUndoHistory.js";
@@ -122,9 +125,10 @@ const BookmarkApp = () => {
   // ─── Messages ───────────────────────────────────────────────────────────────
   const t = useMessages();
 
-  // ─── Theme ──────────────────────────────────────────────────────────────────
+  // ─── Theme & Locale ─────────────────────────────────────────────────────────
   const { currentTheme, themes, selectTheme, uploadTheme, reduceMotion, setReduceMotion } =
     useTheme();
+  const { choice: localeChoice, setLocale, locales } = useLocale();
 
   // ─── Store ──────────────────────────────────────────────────────────────────
   // #56: every write records its own inverse, so undo covers whatever the store
@@ -1015,6 +1019,7 @@ const BookmarkApp = () => {
   }, [resetSearch]);
 
   // ─── AppController + WebMCP agent tools (#212, #395) ────────────────────────
+  const webMcpStateRef = useRef({ available: false, enabled: false, registeredToolCount: 0 });
   const appController = useAppController({
     bookmarks,
     displayedBookmarks,
@@ -1083,17 +1088,81 @@ const BookmarkApp = () => {
       setStagedImport(payload);
       setIsImportExportModalOpen(true);
     },
+    sweepChecked: sweep.checked,
+    sweepTotal: sweep.total,
+    sweepCheckedTotal: sweep.checkedTotal,
+    sweepLastSweepAt: sweep.lastSweepAt,
+    startSweep: () => {
+      void sweep.start();
+    },
+    stopSweep: sweep.stop,
+    checkSingleUrl: async (url, bookmark) => {
+      const result = await fetchUrlStatus(url);
+      const patch = bookmark ? sweepPatch(bookmark, result) : null;
+      if (patch && storeRef.current) {
+        const { id, ...fields } = patch;
+        await storeRef.current.update(id, fields);
+      }
+      return { ...result, patch, updated: Boolean(patch && storeRef.current) };
+    },
+    runArchiveLookup: async (list) => {
+      const { rows, asked } = await archive.run(list);
+      stageRecoveryRows(asked, list, rows);
+      return { rows, asked };
+    },
+    fetchPageMetadata,
+    buildDigest: (list) => digestEngine.build(list),
+    openDigestView: (built) => {
+      setLinkHealthOpen(false);
+      setDigest(built);
+    },
+    runOrganizer: (list, fields) => organizer.run(list, fields ? { fields } : {}),
+    proposeSemanticDuplicates,
+    stageDuplicateReviewRows: (rows) => setDuplicateReview({ rows }),
+    isLlmReady: () =>
+      !encryption.locked &&
+      isProviderReady(runtimeProvider, resolveProviderOptions(providerOptions)),
+    currentTheme,
+    availableThemes: [SYSTEM_THEME, ...Object.keys(themes || {})],
+    selectTheme,
+    localeChoice,
+    availableLocales: [SYSTEM_LOCALE, ...(locales || []).map((l) => l.code)],
+    setLocale,
+    reduceMotion,
+    setReduceMotion,
+    effects,
+    setEffects: (on) => {
+      setEffectsEnabled(on);
+      setEffects(on);
+    },
+    remoteFavicons,
+    setRemoteFavicons: (on) => {
+      setRemoteFaviconsEnabled(on);
+      setRemoteFavicons(on);
+    },
+    runtimeProvider,
+    setRuntimeProvider,
+    providerOptions,
+    providerOptionsMap,
+    updateProviderOptions,
+    encryption,
+    getWebMcpState: () => webMcpStateRef.current,
     views,
     applyView,
     saveView,
     forgetView,
   });
 
-  const { webMcpEnabled, setWebMcpEnabled, webMcpAvailable } = useWebMcpTools({
+  const { webMcpEnabled, setWebMcpEnabled, webMcpAvailable, registeredTools } = useWebMcpTools({
     controller: appController,
     isLoading,
     loadError,
   });
+  webMcpStateRef.current = {
+    available: webMcpAvailable,
+    enabled: webMcpEnabled,
+    registeredToolCount: registeredTools.length,
+  };
 
   // ─── Keyboard shortcuts ──────────────────────────────────────────────────────
   // Escape drops the selection, the select mode it was made in, and anything

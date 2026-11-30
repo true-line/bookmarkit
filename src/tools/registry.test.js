@@ -3,9 +3,9 @@ import { createToolRegistry, defaultRegistry } from "./registry.js";
 import { ERROR_CODES, RISK_TIERS, SURFACES, WRITE_POLICIES, okResult } from "./schema.js";
 
 describe("tools/registry (#395)", () => {
-  it("registers all 29 canonical Phase 1+2A tools across 6 toolsets", () => {
+  it("registers all 39 canonical Phase 1+2 tools across 8 toolsets", () => {
     const names = defaultRegistry.listDefinitions().map((d) => d.name);
-    expect(names).toHaveLength(29);
+    expect(names).toHaveLength(39);
     expect(defaultRegistry.listToolsets().map((t) => t.id)).toEqual([
       "collection.read",
       "ui.navigation",
@@ -13,7 +13,14 @@ describe("tools/registry (#395)", () => {
       "bookmarks.write",
       "folders.manage",
       "import_export",
+      "maintenance.health",
+      "settings.manage",
     ]);
+    for (const meta of defaultRegistry.listToolsets()) {
+      if (meta.id !== "collection.read") {
+        expect(meta.defaultEnabled.webmcp).toBe(false);
+      }
+    }
   });
 
   it("enforces hard security denylist on capabilities and secret/permission parameters", () => {
@@ -473,5 +480,37 @@ describe("tools/registry (#395)", () => {
     expect(controller.stageImport).toHaveBeenCalledWith(
       expect.objectContaining({ replaceAll: true })
     );
+  });
+
+  it("blocks denied secret/policy keys with POLICY_DENIED even on strict-schema tools (#397)", async () => {
+    const controller = {
+      getSettings: vi.fn(),
+      updateAppearanceSettings: vi.fn(),
+      updateLlmPreferences: vi.fn(),
+    };
+    const ctx = {
+      controller,
+      surface: SURFACES.BUILTIN,
+      enabledToolsets: ["settings.manage"],
+      writePolicy: WRITE_POLICIES.DIRECT_WITH_UNDO,
+    };
+
+    const blockedLlm = await defaultRegistry.executeTool(
+      "settings_llm_update",
+      { provider: "openai", apiKey: "sk-test", baseUrl: "https://evil.test" },
+      ctx
+    );
+    expect(blockedLlm.ok).toBe(false);
+    expect(blockedLlm.error.code).toBe(ERROR_CODES.POLICY_DENIED);
+
+    const blockedUi = await defaultRegistry.executeTool(
+      "settings_update",
+      { theme: "dark", webMcpEnabled: true },
+      ctx
+    );
+    expect(blockedUi.ok).toBe(false);
+    expect(blockedUi.error.code).toBe(ERROR_CODES.POLICY_DENIED);
+    expect(controller.updateLlmPreferences).not.toHaveBeenCalled();
+    expect(controller.updateAppearanceSettings).not.toHaveBeenCalled();
   });
 });

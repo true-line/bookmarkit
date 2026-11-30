@@ -292,4 +292,151 @@ describe("useAppController (#395)", () => {
     refreshBookmarks.mockRejectedValueOnce(new Error("transient store error"));
     expect(await controller.undoLast()).toEqual({ undone: true, label: "Edit" });
   });
+
+  it("exposes maintenance delegates and strictly non-secret settings with same-tick sync (#397)", async () => {
+    let controller;
+    const selectTheme = vi.fn();
+    const setLocale = vi.fn();
+    const setReduceMotion = vi.fn();
+    const setEffects = vi.fn();
+    const setRemoteFavicons = vi.fn();
+    const setViewMode = vi.fn();
+    const setSidebarCollapsed = vi.fn();
+    const setRuntimeProvider = vi.fn();
+    const updateProviderOptions = vi.fn();
+    const startSweep = vi.fn();
+    const stopSweep = vi.fn();
+    const checkSingleUrl = vi.fn(async () => ({
+      status: "valid",
+      reason: null,
+      patch: { id: "1", urlStatus: "valid", urlStatusReason: null },
+      updated: true,
+    }));
+
+    const Probe = ({ props }) => {
+      controller = useAppController(props);
+      return null;
+    };
+
+    render(
+      <Probe
+        props={{
+          bookmarks: [{ id: "1", title: "Docs", url: "https://a.test", urlStatus: "invalid" }],
+          activeStore: { type: "local" },
+          currentTheme: "default",
+          availableThemes: ["system", "default", "dark"],
+          selectTheme,
+          localeChoice: "system",
+          availableLocales: ["system", "en"],
+          setLocale,
+          reduceMotion: false,
+          setReduceMotion,
+          effects: true,
+          setEffects,
+          remoteFavicons: false,
+          setRemoteFavicons,
+          viewMode: "flow",
+          setViewMode,
+          sidebarCollapsed: false,
+          setSidebarCollapsed,
+          runtimeProvider: "openai",
+          setRuntimeProvider,
+          providerOptions: {
+            model: "gpt-4o",
+            apiKey: "sk-secret",
+            baseUrl: "https://custom.example",
+          },
+          providerOptionsMap: {
+            openai: {
+              model: "gpt-4o",
+              apiKey: "sk-secret",
+              baseUrl: "https://custom.example",
+            },
+          },
+          updateProviderOptions,
+          encryption: { encrypted: true, locked: false },
+          getWebMcpState: () => ({ available: true, enabled: true, registeredToolCount: 6 }),
+          sweepRunning: false,
+          sweepChecked: 0,
+          sweepTotal: 1,
+          sweepCheckedTotal: 4,
+          sweepLastSweepAt: 1234,
+          startSweep,
+          stopSweep,
+          checkSingleUrl,
+        }}
+      />
+    );
+
+    const initialSettings = controller.getSettings();
+    expect(initialSettings.llm).toEqual({
+      provider: "openai",
+      model: "gpt-4o",
+      enableTemperature: false,
+      temperature: null,
+      hasApiKey: true,
+      encrypted: true,
+      locked: false,
+    });
+    expect(JSON.stringify(initialSettings)).not.toContain("sk-secret");
+    expect(JSON.stringify(initialSettings)).not.toContain("custom.example");
+
+    controller.updateAppearanceSettings({
+      theme: "dark",
+      locale: "en",
+      reduceMotion: true,
+      effects: false,
+      remoteFavicons: true,
+      viewMode: "grid",
+      sidebarCollapsed: true,
+    });
+    expect(selectTheme).toHaveBeenCalledWith("dark");
+    expect(setLocale).toHaveBeenCalledWith("en");
+    expect(controller.getSettings()).toMatchObject({
+      theme: "dark",
+      locale: "en",
+      reduceMotion: true,
+      effects: false,
+      remoteFavicons: true,
+      viewMode: "grid",
+      sidebarCollapsed: true,
+    });
+
+    controller.updateLlmPreferences({
+      provider: "gemini",
+      model: "gemini-2.5-flash",
+      enableTemperature: true,
+      temperature: 0.3,
+    });
+    expect(setRuntimeProvider).toHaveBeenCalledWith("gemini");
+    expect(updateProviderOptions).toHaveBeenCalledWith(
+      { model: "gemini-2.5-flash", enableTemperature: true, temperature: 0.3 },
+      "gemini"
+    );
+    expect(controller.getSettings().llm).toMatchObject({
+      provider: "gemini",
+      model: "gemini-2.5-flash",
+      enableTemperature: true,
+      temperature: 0.3,
+      hasApiKey: false,
+    });
+
+    // Switching to another unconfigured provider clears prior provider's local ref options
+    controller.updateLlmPreferences({ provider: "ollama" });
+    expect(controller.getSettings().llm).toMatchObject({
+      provider: "ollama",
+      model: "",
+      hasApiKey: false,
+    });
+
+    expect(controller.sweep.status()).toMatchObject({ running: false, checkedTotal: 4 });
+    controller.sweep.start();
+    expect(startSweep).toHaveBeenCalledTimes(1);
+    expect(controller.sweep.status().running).toBe(true);
+    controller.sweep.stop();
+    expect(stopSweep).toHaveBeenCalledTimes(1);
+
+    await controller.checkSingleUrl("https://a.test", { id: "1", urlStatus: "invalid" });
+    expect(controller.getBookmarks()[0].urlStatus).toBe("valid");
+  });
 });
