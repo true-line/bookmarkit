@@ -524,6 +524,42 @@ describe("BookmarkApp's link health view (#295, sheet #303)", () => {
       restoreFetch();
     }
   });
+
+  it("asks again about the address a bookmark was edited to (#366)", async () => {
+    const viewport = installViewport();
+    viewport.resizeTo(true);
+    const node = await seedBrokenBookmark();
+    await renderShell();
+
+    await openLinkHealthView();
+
+    // The archive answers with nothing: a real miss at this address, so the
+    // row reads it, and with every dead link asked the Find button retires.
+    const original = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ archived_snapshots: { closest: {} } }),
+    }));
+    try {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Find an archived copy of A page the sweep lost" })
+      );
+      await screen.findByText("No archived copy found");
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(screen.queryByRole("button", { name: "Find Archive Snapshots" })).toBeNull();
+
+    // The bookmark moves to a new address, still broken there. The ask was
+    // about the old address, so the new one is un-asked: the row reads idle
+    // again, and the next batch lookup owes it a question (#366, codex).
+    await act(async () => {
+      await fakeStore.bookmarks.update(node.id, { url: "https://gone.test/page-2" });
+    });
+    await waitFor(() => expect(screen.getByText("Not looked up yet")).toBeInTheDocument());
+    expect(screen.queryByText("No archived copy found")).toBeNull();
+    expect(screen.getByRole("button", { name: "Find Archive Snapshots" })).toBeInTheDocument();
+  });
 });
 
 // #340: the agent ask is the Spotlight overlay, never a strip field (#339's
