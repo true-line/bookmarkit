@@ -362,6 +362,11 @@ an action has one behavior at every width — the rail owns none of the state
 and reads it from props (`checkLinksRunning`, `duplicatesBusy`) the way it
 reads `digestBusy`. In the drawer the rows act in place: Options and
 Import / Export open their dialogs over the drawer, as its help entry does.
+#367 made the drawer the maintenance actions' only home below `lg`: the
+header's strip keeps just the contextual clear-search and — above the
+stylesheet's 40rem line, where every view renders one column anyway — the
+view selector, so at phone widths the header is the mockup's: top bar and
+filter row, no strip.
 Two boundaries are worth keeping straight:
 
 - **A smart view is a manual filter, not a route.** `applySmartView` writes one

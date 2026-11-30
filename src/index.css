@@ -1725,7 +1725,10 @@ body {
    does not; browsers that do not understand the keyword fall back to the
    plain center on the line above). At phone widths the wrapped buttons used
    to reach five rows (262px of a 667px screen); the keyboard hint line below
-   is hidden — there is no keyboard to hint at. */
+   is hidden — there is no keyboard to hint at. #367: below `lg` the drawer
+   owns the maintenance buttons and under 40rem the view selector has nothing
+   to offer, so at phone widths the strip renders nothing at all — the
+   mockup's header ends at the filter row. */
 .bookmarkit-header-actions {
   flex-wrap: nowrap;
   justify-content: center;

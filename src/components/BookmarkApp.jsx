@@ -56,6 +56,7 @@ import MobileFilterRow from "./MobileFilterRow.jsx";
 import NavDrawer from "./NavDrawer.jsx";
 import { useSidebarCollapsed } from "../hooks/useSidebarCollapsed.js";
 import { useSidebarViewport } from "../hooks/useSidebarViewport.js";
+import { useNarrowViewport } from "../hooks/useNarrowViewport.js";
 
 import { useMessages } from "../i18n/index.js";
 
@@ -232,6 +233,9 @@ const BookmarkApp = () => {
   // is the navigation drawer, opened from the top bar's menu button, so the
   // folder tree and the saved views have exactly one home at every width.
   const isSidebarViewport = useSidebarViewport();
+  // #367: under the stylesheet's 40rem line the view selector has nothing to
+  // offer — every view renders one column there — so it leaves the strip.
+  const isNarrowViewport = useNarrowViewport();
   // #346: the rail's fold, persisted — the drawer never reads it.
   const [sidebarCollapsed, toggleSidebarCollapsed] = useSidebarCollapsed();
   const [isNavDrawerOpen, setIsNavDrawerOpen] = useState(false);
@@ -1612,62 +1616,79 @@ const BookmarkApp = () => {
                 onToggleSelectMode={() => setSelectMode((on) => !on)}
               />
             )}
-            {/* One horizontally scrollable strip: at phone widths the buttons
-                used to wrap into five rows and eat the viewport. #294: the
-                entries that used to sit here only below `lg` — Add New, the
-                folder toggle, Digest and Help — are in the navigation drawer
-                now, so the strip is the same at every width. */}
-            <div className="bookmarkit-header-actions flex items-center gap-2">
-              <Button intent="outlined" onClick={handleImportExportOpen} leadingIcon={<SwapIcon />}>
-                {t("app.importExport")}
-              </Button>
-              <Button
-                intent="outlined"
-                onClick={handleRemoveDuplicates}
-                loading={isAskingAboutDuplicates}
-                leadingIcon={<CopiesIcon />}
-              >
-                {isAskingAboutDuplicates ? t("app.comparing") : t("app.removeDuplicates")}
-              </Button>
-              <Button
-                intent="outlined"
-                onClick={sweep.running ? sweep.stop : sweep.start}
-                leadingIcon={<HealthIcon />}
-              >
-                {sweep.running ? t("app.stopCheck") : t("app.checkLinks")}
-              </Button>
-              {deadLinksInReach > 0 && (
-                <Button
-                  intent="outlined"
-                  onClick={archive.running ? archive.stop : handleRecoverDeadLinks}
-                  title={t("app.archiveTooltip")}
-                  // Without this the pointer-down clears the selection the button
-                  // is about, and the lookup silently widens to the whole view.
-                  {...keepsSelectionProps}
-                >
-                  {archive.running
-                    ? t("app.archiveStop", { done: archive.done, total: archive.total })
-                    : t("app.findArchived", { count: deadLinksInReach })}
-                </Button>
-              )}
-              {lastAction && (
-                <Button intent="outlined" onClick={resetSearch}>
-                  {t("app.clearSearch")}
-                </Button>
-              )}
-              {/* #198: pick the list's layout; the choice persists like the
-                  other display toggles. */}
-              <ViewSelector
-                value={viewMode}
-                onChange={(mode) => {
-                  setListViewMode(mode);
-                  setViewMode(mode);
-                }}
-              />
-              <IconButton label={t("app.options")} onClick={() => setIsOptionsOpen(true)}>
-                <SettingsIcon />
-              </IconButton>
-            </div>
+            {/* #209/#294/#367: the strip's shape follows the width. From `lg`
+                it is everything, as #297 left it. Below `lg` the drawer owns
+                the maintenance actions — Check Links, Remove Duplicates,
+                Import / Export, Options — so the header keeps only what has
+                no second home: the contextual clear-search and, above the
+                40rem line where every view renders one column anyway, the
+                view selector. At phone widths the strip is empty and does not
+                render at all; the mockup's header ends at the filter row. */}
+            {(!isSidebarViewport ? !isNarrowViewport || lastAction : true) && (
+              <div className="bookmarkit-header-actions flex items-center gap-2">
+                {isSidebarViewport && (
+                  <>
+                    <Button
+                      intent="outlined"
+                      onClick={handleImportExportOpen}
+                      leadingIcon={<SwapIcon />}
+                    >
+                      {t("app.importExport")}
+                    </Button>
+                    <Button
+                      intent="outlined"
+                      onClick={handleRemoveDuplicates}
+                      loading={isAskingAboutDuplicates}
+                      leadingIcon={<CopiesIcon />}
+                    >
+                      {isAskingAboutDuplicates ? t("app.comparing") : t("app.removeDuplicates")}
+                    </Button>
+                    <Button
+                      intent="outlined"
+                      onClick={sweep.running ? sweep.stop : sweep.start}
+                      leadingIcon={<HealthIcon />}
+                    >
+                      {sweep.running ? t("app.stopCheck") : t("app.checkLinks")}
+                    </Button>
+                    {deadLinksInReach > 0 && (
+                      <Button
+                        intent="outlined"
+                        onClick={archive.running ? archive.stop : handleRecoverDeadLinks}
+                        title={t("app.archiveTooltip")}
+                        // Without this the pointer-down clears the selection the button
+                        // is about, and the lookup silently widens to the whole view.
+                        {...keepsSelectionProps}
+                      >
+                        {archive.running
+                          ? t("app.archiveStop", { done: archive.done, total: archive.total })
+                          : t("app.findArchived", { count: deadLinksInReach })}
+                      </Button>
+                    )}
+                  </>
+                )}
+                {lastAction && (
+                  <Button intent="outlined" onClick={resetSearch}>
+                    {t("app.clearSearch")}
+                  </Button>
+                )}
+                {!isNarrowViewport && (
+                  /* #198: pick the list's layout; the choice persists like the
+                      other display toggles. */
+                  <ViewSelector
+                    value={viewMode}
+                    onChange={(mode) => {
+                      setListViewMode(mode);
+                      setViewMode(mode);
+                    }}
+                  />
+                )}
+                {isSidebarViewport && (
+                  <IconButton label={t("app.options")} onClick={() => setIsOptionsOpen(true)}>
+                    <SettingsIcon />
+                  </IconButton>
+                )}
+              </div>
+            )}
             {/* One sentence with the two key caps inside it: the template is
                 the catalogue's and the caps are the slots' values (t.rich). */}
             <div className="bookmarkit-hint text-center text-xs text-[var(--ui-on-surface-variant)]">

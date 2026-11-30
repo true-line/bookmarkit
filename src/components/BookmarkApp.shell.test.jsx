@@ -11,7 +11,10 @@ import { SIDEBAR_COLLAPSED_KEY } from "../hooks/useSidebarCollapsed.js";
 // the rest of the page. The store is the in-memory fake Chrome bookmarks API.
 
 // jsdom has no matchMedia. This stands for the viewport, which a test can move
-// across `lg` after the first render the way resizing a window would.
+// across `lg` after the first render the way resizing a window would. The
+// shell reads two breakpoints (the rail's `lg` and #367's 40rem line), so one
+// boolean stands for their pairing: wide = the rail matched and 40rem not,
+// narrow = the reverse. Motion and color-scheme queries stay off.
 const installViewport = () => {
   const state = { matches: false };
   const listeners = new Set();
@@ -21,7 +24,9 @@ const installViewport = () => {
     value: vi.fn().mockImplementation((query) => ({
       query,
       get matches() {
-        return state.matches;
+        if (query.includes("min-width")) return state.matches;
+        if (query.includes("max-width")) return !state.matches;
+        return false;
       },
       addEventListener: (type, listener) => listeners.add(listener),
       removeEventListener: (type, listener) => listeners.delete(listener),
@@ -562,6 +567,70 @@ describe("BookmarkApp's link health view (#295, sheet #303)", () => {
   });
 });
 
+// #367: the header strip follows the width. From `lg` it holds the
+// maintenance actions, the view selector and Options, exactly as #297 left
+// it; below `lg` the drawer owns the maintenance actions, and under the
+// stylesheet's 40rem line the selector leaves too — at phone widths the
+// header is the mobile mockup's: top bar and filter row, no strip. (The
+// between-40rem-and-lg band is the stylesheet's to cover; the stub's one
+// boolean can only stand for the two breakpoint pairings.)
+describe("BookmarkApp's header strip (#367)", () => {
+  const seedOneBookmark = async () => {
+    const folder = await fakeStore.bookmarks.create({ parentId: "1", title: "bookmarkit" });
+    await fakeStore.bookmarks.create({
+      parentId: folder.id,
+      title: "A saved page",
+      url: "https://example.com/page",
+    });
+  };
+
+  it("keeps the maintenance actions, the selector and Options from `lg` up", async () => {
+    const viewport = installViewport();
+    viewport.resizeTo(true);
+    await seedOneBookmark();
+    await renderShell();
+
+    // Scoped to the header: at this width the rail's maintenance footer
+    // carries the same names beside the strip.
+    const header = screen.getByRole("banner");
+    expect(within(header).getByRole("button", { name: "Import / Export" })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "Remove Duplicates" })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "Check Links" })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "Options" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Bookmark list view" })).toBeInTheDocument();
+  });
+
+  it("hands the maintenance actions to the drawer below `lg`", async () => {
+    installViewport();
+    await seedOneBookmark();
+    await renderShell();
+
+    // The header has none of them.
+    expect(screen.queryByRole("button", { name: "Import / Export" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove Duplicates" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check Links" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Options" })).toBeNull();
+
+    // The drawer has all of them, one tap away.
+    const drawer = await openDrawer();
+    expect(within(drawer).getByRole("button", { name: "Import / Export" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "Remove Duplicates" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "Check Links" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "Options" })).toBeInTheDocument();
+  });
+
+  it("renders no strip at phone widths, where the selector has nothing to offer", async () => {
+    installViewport();
+    await seedOneBookmark();
+    await renderShell();
+
+    // The 40rem pairing: no view selector, and — with no search to clear —
+    // no strip container at all.
+    expect(screen.queryByRole("group", { name: "Bookmark list view" })).toBeNull();
+    expect(document.querySelector(".bookmarkit-header-actions")).toBeNull();
+  });
+});
+
 // #340: the agent ask is the Spotlight overlay, never a strip field (#339's
 // decision). This is the summon wired at the app level — the gate toast
 // answering without a provider, the overlay opening focused with one, Escape
@@ -673,7 +742,11 @@ describe("BookmarkApp's agent bar (#340)", () => {
     expect(await screen.findByRole("alert")).toHaveAttribute("aria-live", "assertive");
 
     // The user answers the notice the ordinary way: Options, the key, Done.
-    fireEvent.click(screen.getByRole("button", { name: "Options" }));
+    // #367: below `lg` the header has no Options button — the drawer's
+    // maintenance footer is the way in.
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation menu" }));
+    const drawer = await screen.findByRole("dialog", { name: "BookmarkIt navigation" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Options" }));
     const options = await screen.findByRole("dialog", { name: "Options" });
     fireEvent.change(within(options).getByLabelText("API Key"), {
       target: { value: "test-key" },
