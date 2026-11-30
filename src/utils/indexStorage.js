@@ -74,11 +74,18 @@ export const readIndexStore = async () => {
       const legacy = await readSetting(INDEX_STORAGE_KEY);
       if (legacy == null) return undefined;
       const adopted = typeof legacy === "string" ? JSON.parse(legacy) : legacy;
-      if (await writeIndexStore(adopted)) await dropSetting(INDEX_STORAGE_KEY);
+      // Adopt into IndexedDB itself, not through writeIndexStore: its
+      // settings-store fallback would write the value right back where this
+      // read came from, and dropping the copy then would delete the only
+      // persisted index (#363 review). The legacy copy leaves only after
+      // IndexedDB has accepted its own.
+      await withStore("readwrite", (store) => store.put(adopted, INDEX_STORAGE_KEY));
+      await dropSetting(INDEX_STORAGE_KEY);
       return adopted;
     }
   } catch {
-    /* IndexedDB unusable or the old value unparsable — the settings store below stands */
+    /* IndexedDB unusable, the adoption write refused, or the old value
+    unparsable — the settings store below stands, copy intact */
   }
   return readSetting(INDEX_STORAGE_KEY);
 };

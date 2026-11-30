@@ -82,6 +82,24 @@ describe("indexStorage (#363)", () => {
     expect(localStorage.getItem(INDEX_STORAGE_KEY)).toBeNull();
   });
 
+  // Codex-review P2: the adoption write going to the settings-store fallback
+  // would succeed and then be dropped by the very next line — deleting the
+  // only persisted index for a session that ends before any IndexedDB write
+  // lands.
+  it("keeps the legacy copy when IndexedDB reads but refuses its write", async () => {
+    const fake = fakeIndexedDB({ refuseWrites: true });
+    vi.stubGlobal("indexedDB", fake);
+    const index = storedIndex();
+    localStorage.setItem(INDEX_STORAGE_KEY, JSON.stringify(index));
+
+    // The session still gets the index — handed back as what the settings
+    // store holds, which readIndex parses.
+    await expect(readIndexStore()).resolves.toBe(JSON.stringify(index));
+
+    expect(fake.data.size).toBe(0);
+    expect(localStorage.getItem(INDEX_STORAGE_KEY)).toBe(JSON.stringify(index));
+  });
+
   it("treats an unparsable legacy value as an index that was not there", async () => {
     vi.stubGlobal("indexedDB", fakeIndexedDB());
     localStorage.setItem(INDEX_STORAGE_KEY, "{not json");
