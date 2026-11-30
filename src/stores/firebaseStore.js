@@ -118,7 +118,10 @@ export function createFirebaseStore({
 
   const readAll = async () => {
     const snap = await getDocs(collectionRef());
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort(byPositionThenTitle);
+    // #407: the document id wins over anything stored — a document written by
+    // an older create() carries `id: null` in its data, and a spread that let
+    // it answer left every later delete and edit holding null.
+    return snap.docs.map((d) => ({ ...d.data(), id: d.id })).sort(byPositionThenTitle);
   };
 
   // #15: Commit a list of write operations in batches of <=500 (the Firestore
@@ -180,7 +183,8 @@ export function createFirebaseStore({
           // commitInChunks reads the finished collection once and notifies.
           if (writeDepth > 0) return;
           const all = snapshot.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
+            // Same rule as readAll: the document id wins (#407).
+            .map((d) => ({ ...d.data(), id: d.id }))
             .sort(byPositionThenTitle);
           notify(all);
         },
@@ -331,16 +335,25 @@ export function createFirebaseStore({
       // #358: one write. Readers take the id from the document reference, so
       // the follow-up setDoc that stored it under `id` only cost a second
       // write and a second snapshot notification for the same bookmark.
+      //
+      // #407: the create forms arrive with a transient `id: null` in the
+      // object, and storing it let the read spreads above hand that null back
+      // as the bookmark's id — edits then routed to create and deletes held
+      // null. Identity is the document's, never document data.
+      const { id: _formId, ...data } = bookmark;
       const ref = await addDoc(collectionRef(), {
-        ...bookmark,
+        ...data,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       });
       return { ...bookmark, id: ref.id };
     },
     async update(id, patch) {
+      // #407: `id` here names the document; a patch carrying its own id field
+      // must not write it into the data, where a read would let it win.
+      const { id: _patchId, ...data } = patch;
       const ref = doc(collectionRef(), id);
-      await setDoc(ref, { ...patch, updatedAt: new Date().toISOString() }, { merge: true });
+      await setDoc(ref, { ...data, updatedAt: new Date().toISOString() }, { merge: true });
     },
     // #54: A bulk edit is one commit rather than one request per bookmark.
     async updateMany(patches = []) {

@@ -394,6 +394,76 @@ describe("firebaseStore keeps written bookmarks (#358)", () => {
   });
 });
 
+// #407: the document id is a bookmark's identity. The create forms hand the
+// store objects carrying a transient `id: null`, and the store used to write
+// that into the document and then let it answer on every read — so edits
+// routed to create and deletes held null.
+describe("firebaseStore document identity (#407)", () => {
+  beforeEach(() => {
+    sdk.auth.length = 0;
+    sdk.snapshots.length = 0;
+    sdk.paths.length = 0;
+    sdk.docs.length = 0;
+    sdk.writes = 0;
+    sdk.seq = 0;
+    sdk.sentLinks.length = 0;
+    sdk.completedLinks.length = 0;
+    sdk.signIn = () => Promise.resolve();
+    sdk.completeLink = () => Promise.resolve();
+    sdk.sendLink = () => Promise.resolve();
+    localStorage.clear();
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("never stores the create form's transient id as document data", async () => {
+    const store = await initialized();
+
+    const created = await store.create({
+      id: null,
+      title: "Form",
+      url: "https://form.example",
+    });
+
+    expect(sdk.docs[0].data).not.toHaveProperty("id");
+    const listed = await store.list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0].id).toBe(created.id);
+  });
+
+  it("lets the document id win over a stale stored id, so delete reaches the document", async () => {
+    const store = await initialized();
+    const emissions = [];
+    store.subscribe((all) => emissions.push(all));
+
+    // A document as an older create() wrote it: `id: null` inside the data.
+    sdk.docs.push({
+      id: "doc-1",
+      data: { id: null, title: "Legacy", url: "https://legacy.example" },
+    });
+    sdk.fireSnapshot();
+
+    expect(emissions.at(-1)).toEqual([expect.objectContaining({ id: "doc-1", title: "Legacy" })]);
+
+    await store.remove("doc-1");
+
+    expect(await store.list()).toEqual([]);
+    expect(emissions.at(-1)).toEqual([]);
+  });
+
+  it("does not write a patch's id field into the document", async () => {
+    const store = await initialized();
+    sdk.docs.push({ id: "a", data: { title: "A", url: "https://a.example" } });
+
+    await store.update("a", { id: "a", title: "Renamed" });
+
+    expect(sdk.docs[0].data).toEqual({
+      title: "Renamed",
+      url: "https://a.example",
+      updatedAt: expect.any(String),
+    });
+  });
+});
+
 describe("firebaseStore parity with the local stores (#359)", () => {
   let local;
 
