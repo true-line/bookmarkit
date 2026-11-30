@@ -17,8 +17,12 @@ Vite builds two HTML entry points from the repository root:
 `scripts/build-chrome.js` runs after the Vite build and copies only extension
 metadata, the background worker, icons, and legal notices into `dist/`. It must
 not overwrite `dist/popup.html`, because that file contains Vite's generated
-asset references. There is no content script and BookmarkIt injects nothing
-into visited pages.
+asset references. There is no content script and nothing runs in pages on
+load. The one touch on a visited page is quick add's click-time title lookup
+(the `scripting` permission): when a link is right-clicked, the worker reads
+that frame for the anchor pointing at the link's address and takes its text as
+the title (#365) — nothing is injected until that menu click, and nothing
+stays behind.
 
 The default local store depends on Chrome extension APIs. The standalone web
 build has none, so its store is chosen like every other surface's: from the

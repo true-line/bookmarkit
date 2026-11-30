@@ -228,6 +228,11 @@ Permissions requested (`public/manifest.json`):
 - `bookmarks` — the default store keeps title/URL in the real Chrome bookmark tree.
 - `storage` — settings, themes, and the per-bookmark metadata layer.
 - `contextMenus` — the right-click entry point above.
+- `scripting` — on a link's "Bookmark with BookmarkIt" click, the worker reads the clicked frame once
+  for the anchor pointing at the link's address, to title the bookmark with the link's own text
+  (#365). This is the only code BookmarkIt runs in a page, it runs only at that menu click, and
+  nothing is injected on load or left behind.
+- `favicon` — serves bookmark icons from Chrome's own favicon cache, which never leaves the browser.
 - `http://*/*` and `https://*/*` — lets the background service worker run URL reachability checks from
   a privileged context (bypassing page CORS), and lets the popup read the active tab's title/URL. The
   manifest asks for no scheme beyond the two the app bookmarks. Check requests are restricted to
