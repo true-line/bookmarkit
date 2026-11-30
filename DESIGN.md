@@ -639,8 +639,10 @@ the dialog's: every snapshot starts accepted, unticking is the disagreement, and
 asked-for step — the view offers "Find Archive Snapshots" and contacts the
 archive only then, about the collection's dead links, with the same paced run
 the header's button uses. Staged rows survive leaving the page and coming back,
-so a second look does not re-ask the archive about links already looked up; a
-row whose link recovered some other way stops matching and disappears.
+so a second look does not re-ask the archive about addresses already asked —
+the session's asked set is keyed to the bookmark _and_ its address, so an
+address edited in is un-asked again and the next lookup owes it a question
+(#366); a row whose link recovered some other way stops matching and disappears.
 
 #303 finished the mockup pair. Every row carries its own actions — **Edit
 URL**, the ordinary edit form for that one link, and **Wayback**, the same

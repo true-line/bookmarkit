@@ -42,10 +42,20 @@ const ReasonChip = ({ reason }) => {
 // the status chip on the row's end, and the two boxes — the dead address in
 // the mono type with the strike the mockup gives it, and the snapshot beside
 // it. A link the archive could not help keeps the row (the summary counts it)
-// with the "no copy" reading and a checkbox there is nothing to apply. The
-// card's own actions (#303) — Edit URL, and Wayback until a snapshot is
+// with the "no copy" reading and a checkbox there is nothing to apply; before
+// anything has asked the archive about the link, the box reads the idle
+// "not looked up yet" instead (#366) — a miss has to be earned by an ask.
+// The card's own actions (#303) — Edit URL, and Wayback until a snapshot is
 // staged — ride under the boxes, shared by both compositions.
-export const ProposalRow = ({ bookmark, snapshot, selected, disabled, onToggle, actions }) => {
+export const ProposalRow = ({
+  bookmark,
+  snapshot,
+  asked,
+  selected,
+  disabled,
+  onToggle,
+  actions,
+}) => {
   const t = useMessages();
   return (
     <article className="ui-health-row" aria-label={bookmark.title || bookmark.url}>
@@ -93,7 +103,7 @@ export const ProposalRow = ({ bookmark, snapshot, selected, disabled, onToggle, 
               {t("linkHealth.snapshotLabel")}
             </Typography>
             <Typography variant="body-sm" as="p" style={mutedStyle}>
-              {t("linkHealth.noSnapshot")}
+              {asked ? t("linkHealth.noSnapshot") : t("linkHealth.notLookedUp")}
             </Typography>
           </div>
         )}

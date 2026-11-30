@@ -28,6 +28,7 @@ import { useSidebarViewport } from "../hooks/useSidebarViewport.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { Button, Typography } from "../design-system/index.js";
 import { useMessages } from "../i18n/index.js";
+import { askedArchiveKey } from "../utils/archiveRecovery.js";
 import { lastScanLabel, nextScanAgeChange } from "../utils/linkHealth.js";
 import { Banner, ProgressLines, ProposalRow, RowActions } from "./LinkHealthRows.jsx";
 import LinkHealthSheet from "./LinkHealthSheet.jsx";
@@ -175,6 +176,12 @@ const LinkHealthView = ({
   // this session has already asked the archive about, misses included — a
   // dead link without a snapshot is not by itself a link worth re-asking.
   needsLookup = false,
+  // #366: the asked identities the session holds — askedArchiveKey strings,
+  // bookmark and address together (the same keys the app's `needsLookup`
+  // reads) — so a row's empty proposal box can tell "not looked up yet" from
+  // a real answered miss, and a bookmark edited to a new address reads idle
+  // again until the new address is asked about.
+  askedKeys = new Set(),
   sweepRunning = false,
   sweepChecked = 0,
   sweepTotal = 0,
@@ -244,6 +251,7 @@ const LinkHealthView = ({
     key: bookmark.id,
     bookmark,
     snapshot: snapshots[index],
+    asked: askedKeys.has(askedArchiveKey(bookmark)),
     selected: Boolean(proposalUrls[bookmark.id]) && !rejectedIds.has(bookmark.id),
     disabled: !proposalUrls[bookmark.id] || applying,
     onToggle: () => onToggleRejected(bookmark.id),

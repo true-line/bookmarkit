@@ -208,7 +208,10 @@ describe("LinkHealthView's proposal rows (#295)", () => {
   });
 
   it("keeps a link without a snapshot on screen, with nothing to apply", () => {
-    setup({ proposalUrls: {} });
+    setup({
+      proposalUrls: {},
+      askedKeys: new Set(["1|https://gone.test/1", "2|https://gone.test/2"]),
+    });
 
     // Both rows report the miss; neither checkbox can stage anything.
     expect(screen.getAllByText("No archived copy found")).toHaveLength(2);
@@ -250,6 +253,46 @@ describe("LinkHealthView's proposal rows (#295)", () => {
 
     expect(screen.getByRole("checkbox", { name: "Structured Outputs" })).not.toBeChecked();
     expect(screen.getByRole("button", { name: "Apply Selected (0)" })).toBeDisabled();
+  });
+});
+
+// #366: an empty proposal box has two readings — the archive was asked and
+// had nothing, and nobody has asked yet. The row must not claim a miss the
+// archive never gave, so the two are told apart by the app's asked set. The
+// set's entries are askedArchiveKey identities — bookmark and address — so a
+// row whose address has moved reads idle until the new address is asked about.
+describe("LinkHealthView's idle proposal boxes (#366)", () => {
+  it("reads a row nothing has asked about as not looked up, not missed", () => {
+    setup({ proposalUrls: {} });
+
+    expect(screen.getAllByText("Not looked up yet")).toHaveLength(2);
+    expect(screen.queryByText("No archived copy found")).toBeNull();
+  });
+
+  it("keeps the miss for a row the session asked and the archive answered empty", () => {
+    setup({
+      proposalUrls: {},
+      askedKeys: new Set(["1|https://gone.test/1", "2|https://gone.test/2"]),
+    });
+
+    expect(screen.getAllByText("No archived copy found")).toHaveLength(2);
+    expect(screen.queryByText("Not looked up yet")).toBeNull();
+  });
+
+  it("tells the two apart in one view: asked-and-missed beside never-asked", () => {
+    setup({ proposalUrls: {}, askedKeys: new Set(["1|https://gone.test/1"]) });
+
+    expect(screen.getByText("No archived copy found")).toBeInTheDocument();
+    expect(screen.getByText("Not looked up yet")).toBeInTheDocument();
+  });
+
+  it("reads idle again when the only ask was about an address the row has outgrown", () => {
+    // The codex finding: an ask keyed to the old address must not call the
+    // new one a miss — the bookmark was edited after the ask.
+    setup({ proposalUrls: {}, askedKeys: new Set(["1|https://gone.test/old-1"]) });
+
+    expect(screen.getAllByText("Not looked up yet")).toHaveLength(2);
+    expect(screen.queryByText("No archived copy found")).toBeNull();
   });
 });
 

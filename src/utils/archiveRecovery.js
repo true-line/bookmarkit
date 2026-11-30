@@ -38,6 +38,14 @@ const LOOKUP_TIMEOUT_MS = 8000;
 export const recoverable = (list = []) =>
   list.filter((bookmark) => isBroken(bookmark) && isPublicHttpUrl(bookmark?.url));
 
+/**
+ * What a session's ask is about: one bookmark at one address, not the bookmark
+ * forever (#366). The asked set stores these keys, so editing a bookmark to a
+ * new address makes it un-asked — its row reads the idle copy again and the
+ * next lookup owes the new address its question.
+ */
+export const askedArchiveKey = (bookmark) => `${bookmark.id}|${bookmark.url}`;
+
 /** The question, as a URL. Separate from asking it so it can be read in a test. */
 export const availabilityUrl = (url) =>
   `${AVAILABILITY_ENDPOINT}?url=${encodeURIComponent(String(url ?? ""))}`;

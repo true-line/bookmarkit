@@ -22,7 +22,7 @@ import {
   parentFolder,
   renameFolderPatches,
 } from "../utils/folderTree.js";
-import { recoverable } from "../utils/archiveRecovery.js";
+import { askedArchiveKey, recoverable } from "../utils/archiveRecovery.js";
 import { isSearchEnabled } from "../llm/index.js";
 import { isBroken } from "../utils/linkHealth.js";
 import { fetchUrlStatus } from "../utils/urlStatus.js";
@@ -702,17 +702,22 @@ const BookmarkApp = () => {
   // so pressing Find again asks only about links a run has not reached. The run
   // itself caps at its first fifty; without this, a collection with more dead
   // links than that could never get past them, and misses would be re-asked on
-  // every press.
+  // every press. #366 (codex): the entries are askedArchiveKey identities —
+  // bookmark and address together — so a bookmark edited to a new address is
+  // un-asked: its row reads the idle copy until the new address is asked
+  // about, and the next batch lookup owes it a question.
   const [askedArchive, setAskedArchive] = useState(() => new Set());
 
   // The run's answer, staged: the ids it really put a question about join
   // `askedArchive` — a run stopped mid-pace leaves its unasked tail owed for
   // the next press — and its reviewable rows replace any staged ones, so a
   // second look refreshes rather than duplicates.
-  const stageRecoveryRows = useCallback((asked, rows) => {
+  const stageRecoveryRows = useCallback((asked, bookmarks, rows) => {
     setAskedArchive((prev) => {
       const next = new Set(prev);
-      for (const id of asked) next.add(id);
+      for (const bookmark of bookmarks) {
+        if (asked.includes(bookmark.id)) next.add(askedArchiveKey(bookmark));
+      }
       return next;
     });
     if (rows.length === 0) return;
@@ -739,10 +744,10 @@ const BookmarkApp = () => {
   // selection or the screen the header button works from. The same paced run
   // and the same proposal-not-write shape.
   const handleLinkHealthLookup = useCallback(async () => {
-    const outstanding = recoverableBroken.filter((b) => !askedArchive.has(b.id));
+    const outstanding = recoverableBroken.filter((b) => !askedArchive.has(askedArchiveKey(b)));
     if (outstanding.length === 0) return;
     const { rows, asked } = await archive.run(outstanding);
-    stageRecoveryRows(asked, rows);
+    stageRecoveryRows(asked, outstanding, rows);
   }, [archive, askedArchive, recoverableBroken, stageRecoveryRows]);
 
   // #303: one row's Wayback — the same paced run, pointed at the one link
@@ -752,7 +757,7 @@ const BookmarkApp = () => {
   const handleRowLookup = useCallback(
     async (bookmark) => {
       const { rows, asked } = await archive.run([bookmark]);
-      stageRecoveryRows(asked, rows);
+      stageRecoveryRows(asked, [bookmark], rows);
     },
     [archive, stageRecoveryRows]
   );
@@ -771,7 +776,7 @@ const BookmarkApp = () => {
   // A lookup is still owed while a dead link the session has not asked about
   // remains — misses included, which is why this is not proposals versus rows.
   const lookupOwed = useMemo(
-    () => recoverableBroken.some((b) => !askedArchive.has(b.id)),
+    () => recoverableBroken.some((b) => !askedArchive.has(askedArchiveKey(b))),
     [askedArchive, recoverableBroken]
   );
 
@@ -1713,6 +1718,7 @@ const BookmarkApp = () => {
                 broken={recoverableBroken}
                 proposalUrls={proposalUrls}
                 needsLookup={lookupOwed}
+                askedKeys={askedArchive}
                 sweepRunning={sweep.running}
                 sweepChecked={sweep.checked}
                 sweepTotal={sweep.total}
@@ -1968,6 +1974,7 @@ const BookmarkApp = () => {
             broken={recoverableBroken}
             proposalUrls={proposalUrls}
             needsLookup={lookupOwed}
+            askedKeys={askedArchive}
             sweepRunning={sweep.running}
             sweepChecked={sweep.checked}
             sweepTotal={sweep.total}

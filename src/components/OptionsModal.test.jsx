@@ -422,6 +422,36 @@ describe("OptionsModal model refresh gating", () => {
   });
 });
 
+// #366: the model hint's two readings. Before any ask has gone out — a hosted
+// provider without a key — the hint must not claim the endpoint answered; the
+// failure sentence is earned by an ask concluded for exactly the staged
+// options that came back empty (the fake endpoint below answers exactly that).
+describe("OptionsModal model hint: idle vs. missed (#366)", () => {
+  it("reads the idle instruction while nothing has asked the endpoint yet", () => {
+    render(<OptionsModal {...baseProps} />);
+
+    expect(
+      screen.getByText("Enter your API key, then Refresh — or type the model id.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/The endpoint returned no models/)).toBeNull();
+  });
+
+  it("reads the miss once an ask concluded for the staged options", async () => {
+    render(<OptionsModal {...baseProps} providerOptions={{ apiKey: "sk-test" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh model list" }));
+    await waitFor(() =>
+      expect(createLLM).toHaveBeenCalledWith("gemini", {
+        apiKey: "sk-test",
+        model: "",
+        baseUrl: undefined,
+      })
+    );
+
+    expect(screen.getByText(/The endpoint returned no models/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Enter your API key/)).toBeNull();
+  });
+});
+
 // #298: the interface-language select. Rendered under the real
 // LocaleProvider — the same provider the app and popup roots mount — so the
 // select drives the actual persistence and the document's dir stamping.
