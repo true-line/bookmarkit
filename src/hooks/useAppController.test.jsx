@@ -157,4 +157,139 @@ describe("useAppController (#395)", () => {
     });
     expect(postClear.map((s) => s.action)).toEqual(["findBrokenLinks"]);
   });
+
+  it("delegates bookmark writes, folder mutations, undo, and staged imports", async () => {
+    let controller;
+    const saveBookmark = vi.fn(async (b) => ({ id: b.id || "new-1", ...b }));
+    const applyBulkEdit = vi.fn(async () => {});
+    const stageChangeReview = vi.fn();
+    const stageDeletion = vi.fn();
+    const deleteBookmarksDirect = vi.fn(async () => {});
+    const persistSortedOrder = vi.fn(async () => {});
+    const undoLast = vi.fn(async () => true);
+    const followFolder = vi.fn();
+    const stageImport = vi.fn();
+    const Probe = ({ props }) => {
+      controller = useAppController(props);
+      return null;
+    };
+
+    render(
+      <Probe
+        props={{
+          bookmarks: [{ id: "1", title: "Docs", folderId: "Work/ML" }],
+          getUndoState: () => ({ depth: 1, topLabel: "Edit" }),
+          saveBookmark,
+          applyBulkEdit,
+          stageChangeReview,
+          stageDeletion,
+          deleteBookmarksDirect,
+          persistSortedOrder,
+          undoLast,
+          followFolder,
+          stageImport,
+        }}
+      />
+    );
+
+    await controller.createBookmark({ title: "New", url: "https://a.test" });
+    expect(saveBookmark).toHaveBeenCalledWith({ title: "New", url: "https://a.test" });
+    expect(controller.getBookmarks().map((b) => b.id)).toEqual(["1", "new-1"]);
+
+    await controller.updateBookmark("1", { title: "Renamed" });
+    expect(saveBookmark).toHaveBeenCalledWith({ id: "1", title: "Renamed" });
+    expect(controller.getBookmarks()[0].title).toBe("Renamed");
+
+    controller.stageChangeReview("Review", [{ id: "1", fields: ["title"], before: {}, after: {} }]);
+    expect(controller.getUiState().openSurface).toBe("changeReview");
+    expect(stageChangeReview).toHaveBeenCalledTimes(1);
+
+    await controller.persistSortedOrder({ sortBy: "title", order: "asc" });
+    expect(persistSortedOrder).toHaveBeenCalledWith({ sortBy: "title", order: "asc" });
+
+    expect(await controller.undoLast()).toEqual({ undone: true, label: "Edit" });
+
+    expect(await controller.moveBookmarksToFolder(["1"], "Work/Sub")).toEqual({ updatedCount: 1 });
+    expect(controller.getBookmarks()[0].folderId).toBe("Work/Sub");
+    expect(await controller.renameFolder("Work", "Career")).toEqual({ updatedCount: 1 });
+    expect(followFolder).toHaveBeenCalledWith("Work", "Career");
+    expect(controller.getBookmarks()[0].folderId).toBe("Career/Sub");
+    expect(await controller.dissolveFolder("Career/Sub")).toEqual({ updatedCount: 1 });
+    expect(followFolder).toHaveBeenCalledWith("Career/Sub", "Career");
+    expect(controller.getBookmarks()[0].folderId).toBe("Career");
+
+    controller.stageDeletion(["1"]);
+    expect(controller.getUiState().openSurface).toBe("deleteConfirm");
+    expect(stageDeletion).toHaveBeenCalledWith(["1"]);
+
+    await controller.deleteBookmarksDirect(["1"]);
+    expect(deleteBookmarksDirect).toHaveBeenCalledWith(["1"]);
+    expect(controller.getBookmarks().map((b) => b.id)).toEqual(["new-1"]);
+
+    controller.stageImport({ type: "json", count: 1 });
+    expect(stageImport).toHaveBeenCalledWith({ type: "json", count: 1 });
+    expect(controller.getUiState().openSurface).toBe("importExport");
+  });
+
+  it("synchronizes controller bookmarks snapshot immediately after undoLast and persistSortedOrder", async () => {
+    let controller;
+    let storeState = [{ id: "1", title: "Original", url: "https://a.test" }];
+    const saveBookmark = vi.fn(async (b) => {
+      const next = b.id ? { ...storeState[0], ...b } : { id: "2", ...b };
+      storeState = b.id ? [next] : [...storeState, next];
+      return next;
+    });
+    const undoLast = vi.fn(async () => {
+      storeState = [{ id: "1", title: "Original", url: "https://a.test" }];
+      return true;
+    });
+    const persistSortedOrder = vi.fn(async () => {
+      storeState = [
+        { id: "2", title: "Alpha", url: "https://b.test" },
+        { id: "1", title: "Original", url: "https://a.test" },
+      ];
+    });
+    const refreshBookmarks = vi.fn(async () => storeState);
+    const Probe = ({ props }) => {
+      controller = useAppController(props);
+      return null;
+    };
+
+    render(
+      <Probe
+        props={{
+          bookmarks: storeState,
+          getUndoState: () => ({ depth: 1, topLabel: "Edit" }),
+          saveBookmark,
+          undoLast,
+          persistSortedOrder,
+          refreshBookmarks,
+        }}
+      />
+    );
+
+    // Same-tick edit + undo without any React rerender in between
+    await controller.updateBookmark("1", { title: "Modified" });
+    expect(controller.getBookmarks()[0].title).toBe("Modified");
+
+    expect(await controller.undoLast()).toEqual({ undone: true, label: "Edit" });
+    expect(refreshBookmarks).toHaveBeenCalledTimes(1);
+    expect(controller.getBookmarks()).toEqual([
+      { id: "1", title: "Original", url: "https://a.test" },
+    ]);
+
+    // Same-tick create + undo removes the created item immediately
+    await controller.createBookmark({ title: "Temp", url: "https://temp.test" });
+    expect(controller.getBookmarks()).toHaveLength(2);
+    await controller.undoLast();
+    expect(controller.getBookmarks()).toHaveLength(1);
+
+    // persistSortedOrder syncs the reordered list
+    await controller.persistSortedOrder({ sortBy: "title", order: "asc" });
+    expect(controller.getBookmarks().map((b) => b.id)).toEqual(["2", "1"]);
+
+    // Best-effort refresh failures do not fail undoLast()
+    refreshBookmarks.mockRejectedValueOnce(new Error("transient store error"));
+    expect(await controller.undoLast()).toEqual({ undone: true, label: "Edit" });
+  });
 });

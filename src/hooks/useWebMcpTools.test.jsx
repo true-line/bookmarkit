@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { WRITE_POLICIES } from "../tools/schema.js";
 import { useWebMcpTools, WEBMCP_TOOLS_KEY } from "./useWebMcpTools.js";
 
 const installModelContext = () => {
@@ -17,8 +18,22 @@ const installModelContext = () => {
 
 let tools;
 
-const Probe = ({ bookmarks = [], isLoading = false, loadError = null }) => {
-  tools = useWebMcpTools({ bookmarks, isLoading, loadError });
+const Probe = ({
+  controller,
+  bookmarks = [],
+  isLoading = false,
+  loadError = null,
+  enabledToolsets,
+  writePolicy,
+}) => {
+  tools = useWebMcpTools({
+    controller,
+    bookmarks,
+    isLoading,
+    loadError,
+    enabledToolsets,
+    writePolicy,
+  });
   return (
     <div>
       <span data-testid="enabled">{tools.webMcpEnabled ? "on" : "off"}</span>
@@ -159,5 +174,121 @@ describe("useWebMcpTools (#212, #395)", () => {
     }
     expect(tools.registeredTools).toEqual([]);
     warn.mockRestore();
+  });
+
+  it("forwards write, folder, import/export, and undo controller methods through the WebMCP proxy (#396)", async () => {
+    const mc = installModelContext();
+    const list = [
+      {
+        id: "1",
+        title: "ML",
+        url: "https://ml.test",
+        folderId: "Work/AI",
+        tags: ["ml"],
+        rating: 3,
+      },
+    ];
+    const controller = {
+      getBookmarks: () => list,
+      getDisplayedBookmarks: () => list,
+      getActiveStoreType: () => "local",
+      getUiState: () => ({ selectedIds: ["1"] }),
+      createBookmark: vi.fn(async (b) => ({ id: "2", ...b })),
+      updateBookmark: vi.fn(async (id, patch) => ({ id, ...patch })),
+      bulkEditBookmarks: vi.fn(async () => {}),
+      stageChangeReview: vi.fn(),
+      stageDeletion: vi.fn(),
+      deleteBookmarksDirect: vi.fn(async () => {}),
+      persistSortedOrder: vi.fn(async () => {}),
+      undoLast: vi.fn(async () => ({ undone: true, label: "Create" })),
+      moveBookmarksToFolder: vi.fn(async () => ({ updatedCount: 1 })),
+      renameFolder: vi.fn(async () => ({ updatedCount: 1 })),
+      dissolveFolder: vi.fn(async () => ({ updatedCount: 1 })),
+      stageImport: vi.fn(),
+      downloadExport: vi.fn(() => true),
+    };
+
+    render(
+      <Probe
+        controller={controller}
+        enabledToolsets={["bookmarks.write", "folders.manage", "import_export"]}
+        writePolicy={WRITE_POLICIES.DIRECT_WITH_UNDO}
+      />
+    );
+    await act(async () => {
+      tools.setWebMcpEnabled(true);
+    });
+    await waitFor(() => expect(mc.registrations.has("bookmarks_import_stage")).toBe(true));
+
+    const run = async (name, args) => mc.registrations.get(name).tool.execute(args);
+
+    const created = await run("bookmarks_create", {
+      title: "New",
+      url: "https://new.test",
+      mode: "apply",
+    });
+    expect(created.ok).toBe(true);
+    expect(controller.createBookmark).toHaveBeenCalledTimes(1);
+
+    const updated = await run("bookmarks_update", {
+      id: "1",
+      patch: { title: "Updated" },
+      mode: "apply",
+    });
+    expect(updated.ok).toBe(true);
+    expect(controller.updateBookmark).toHaveBeenCalledWith("1", { title: "Updated" });
+
+    const bulk = await run("bookmarks_bulk_edit", {
+      scope: "ids",
+      ids: ["1"],
+      rating: 5,
+      mode: "apply",
+    });
+    expect(bulk.ok).toBe(true);
+    expect(controller.bulkEditBookmarks).toHaveBeenCalledWith([{ id: "1", rating: 5 }]);
+
+    const del = await run("bookmarks_delete", { ids: ["1"], mode: "confirm_dialog" });
+    expect(del.ok).toBe(true);
+    expect(controller.stageDeletion).toHaveBeenCalledWith(["1"]);
+
+    const order = await run("bookmarks_persist_order", { sortBy: "title", order: "asc" });
+    expect(order.ok).toBe(true);
+    expect(controller.persistSortedOrder).toHaveBeenCalledWith({ sortBy: "title", order: "asc" });
+
+    const undo = await run("history_undo", {});
+    expect(undo).toEqual({ ok: true, data: { undone: true, label: "Create" } });
+    expect(controller.undoLast).toHaveBeenCalledTimes(1);
+
+    const moved = await run("folders_move_bookmarks", {
+      ids: ["1"],
+      targetFolder: "Archive",
+      mode: "apply",
+    });
+    expect(moved.ok).toBe(true);
+    expect(controller.moveBookmarksToFolder).toHaveBeenCalledWith(["1"], "Archive");
+
+    const renamed = await run("folders_rename", {
+      from: "Work",
+      to: "Career",
+      mode: "apply",
+    });
+    expect(renamed.ok).toBe(true);
+    expect(controller.renameFolder).toHaveBeenCalledWith("Work", "Career");
+
+    const dissolved = await run("folders_dissolve", { path: "Work/AI", mode: "apply" });
+    expect(dissolved.ok).toBe(true);
+    expect(controller.dissolveFolder).toHaveBeenCalledWith("Work/AI");
+
+    const exported = await run("bookmarks_export", { format: "json", download: true });
+    expect(exported.ok).toBe(true);
+    expect(exported.data.downloaded).toBe(true);
+    expect(controller.downloadExport).toHaveBeenCalledTimes(1);
+
+    const staged = await run("bookmarks_import_stage", {
+      format: "json",
+      data: JSON.stringify([{ title: "Staged", url: "https://staged.test" }]),
+    });
+    expect(staged.ok).toBe(true);
+    expect(controller.stageImport).toHaveBeenCalledTimes(1);
   });
 });

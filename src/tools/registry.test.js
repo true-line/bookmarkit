@@ -3,13 +3,16 @@ import { createToolRegistry, defaultRegistry } from "./registry.js";
 import { ERROR_CODES, RISK_TIERS, SURFACES, WRITE_POLICIES, okResult } from "./schema.js";
 
 describe("tools/registry (#395)", () => {
-  it("registers all 18 canonical Phase 1 tools across 3 toolsets", () => {
+  it("registers all 29 canonical Phase 1+2A tools across 6 toolsets", () => {
     const names = defaultRegistry.listDefinitions().map((d) => d.name);
-    expect(names).toHaveLength(18);
+    expect(names).toHaveLength(29);
     expect(defaultRegistry.listToolsets().map((t) => t.id)).toEqual([
       "collection.read",
       "ui.navigation",
       "views.manage",
+      "bookmarks.write",
+      "folders.manage",
+      "import_export",
     ]);
   });
 
@@ -410,5 +413,65 @@ describe("tools/registry (#395)", () => {
     );
     expect(deniedSavedView.ok).toBe(false);
     expect(deniedSavedView.error.code).toBe(ERROR_CODES.POLICY_DENIED);
+  });
+
+  it("enforces propose_only clamping across Phase 2A write/folder/import tools", async () => {
+    const bookmarks = [{ id: "1", title: "A", url: "https://a.test", folderId: "Work" }];
+    const controller = {
+      getBookmarks: () => bookmarks,
+      getDisplayedBookmarks: () => bookmarks,
+      getUiState: () => ({ selectedIds: ["1"] }),
+      openBookmarkEditor: vi.fn(),
+      createBookmark: vi.fn(),
+      stageChangeReview: vi.fn(),
+      stageDeletion: vi.fn(),
+      deleteBookmarksDirect: vi.fn(),
+      renameFolder: vi.fn(),
+      stageImport: vi.fn(),
+    };
+    const proposeCtx = {
+      controller,
+      surface: SURFACES.BUILTIN,
+      enabledToolsets: ["bookmarks.write", "folders.manage", "import_export"],
+      writePolicy: WRITE_POLICIES.PROPOSE_ONLY,
+    };
+
+    const createRes = await defaultRegistry.executeTool(
+      "bookmarks_create",
+      { title: "New", url: "https://new.test", mode: "apply" },
+      proposeCtx
+    );
+    expect(createRes.data.status).toBe("proposed");
+    expect(controller.createBookmark).not.toHaveBeenCalled();
+
+    const renameRes = await defaultRegistry.executeTool(
+      "folders_rename",
+      { from: "Work", to: "Jobs", mode: "apply" },
+      proposeCtx
+    );
+    expect(renameRes.data.status).toBe("proposed");
+    expect(controller.renameFolder).not.toHaveBeenCalled();
+
+    const delRes = await defaultRegistry.executeTool(
+      "bookmarks_delete",
+      { ids: ["1"], mode: "apply" },
+      proposeCtx
+    );
+    expect(delRes.data.status).toBe("confirm_dialog");
+    expect(controller.deleteBookmarksDirect).not.toHaveBeenCalled();
+
+    const importRes = await defaultRegistry.executeTool(
+      "bookmarks_import_stage",
+      {
+        format: "json",
+        mode: "replace_all",
+        data: JSON.stringify([{ title: "B", url: "https://b.test" }]),
+      },
+      proposeCtx
+    );
+    expect(importRes.data.status).toBe("staged");
+    expect(controller.stageImport).toHaveBeenCalledWith(
+      expect.objectContaining({ replaceAll: true })
+    );
   });
 });

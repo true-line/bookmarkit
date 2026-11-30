@@ -22,6 +22,49 @@ const readEnabled = async () => {
   return stored === true || stored === "true";
 };
 
+function buildProxyController(controllerRef, listRef) {
+  return {
+    getBookmarks: () =>
+      controllerRef.current ? controllerRef.current.getBookmarks() : (listRef.current ?? []),
+    getDisplayedBookmarks: () =>
+      controllerRef.current
+        ? controllerRef.current.getDisplayedBookmarks()
+        : (listRef.current ?? []),
+    getActiveStoreType: () => controllerRef.current?.getActiveStoreType?.() ?? "unknown",
+    getUiState: () => controllerRef.current?.getUiState?.() ?? {},
+    semanticSearch: (q, list) => controllerRef.current?.semanticSearch?.(q, list) ?? [],
+    setAgentPlan: (steps, opts) => controllerRef.current?.setAgentPlan?.(steps, opts),
+    setManualFilters: (next) => controllerRef.current?.setManualFilters?.(next),
+    clearFilters: (target) => controllerRef.current?.clearFilters?.(target),
+    navigate: (dest) => controllerRef.current?.navigate?.(dest),
+    setLayout: (patch) => controllerRef.current?.setLayout?.(patch),
+    setSelection: (ids) => controllerRef.current?.setSelection?.(ids),
+    openBookmark: (b) => controllerRef.current?.openBookmark?.(b),
+    openBookmarkEditor: (b) => controllerRef.current?.openBookmarkEditor?.(b),
+    createBookmark: (bookmark) => controllerRef.current?.createBookmark?.(bookmark),
+    updateBookmark: (id, patch) => controllerRef.current?.updateBookmark?.(id, patch),
+    bulkEditBookmarks: (patches) => controllerRef.current?.bulkEditBookmarks?.(patches),
+    stageChangeReview: (title, rows) => controllerRef.current?.stageChangeReview?.(title, rows),
+    stageDeletion: (ids) => controllerRef.current?.stageDeletion?.(ids),
+    deleteBookmarksDirect: (ids) => controllerRef.current?.deleteBookmarksDirect?.(ids),
+    persistSortedOrder: (orderParams) => controllerRef.current?.persistSortedOrder?.(orderParams),
+    undoLast: () => controllerRef.current?.undoLast?.(),
+    moveBookmarksToFolder: (ids, targetFolder) =>
+      controllerRef.current?.moveBookmarksToFolder?.(ids, targetFolder),
+    renameFolder: (from, to) => controllerRef.current?.renameFolder?.(from, to),
+    dissolveFolder: (path) => controllerRef.current?.dissolveFolder?.(path),
+    stageImport: (payload) => controllerRef.current?.stageImport?.(payload),
+    downloadExport: (spec) => controllerRef.current?.downloadExport?.(spec),
+    savedViews: {
+      list: () => controllerRef.current?.savedViews?.list?.() ?? [],
+      getActiveId: () => controllerRef.current?.savedViews?.getActiveId?.() ?? null,
+      apply: (v) => controllerRef.current?.savedViews?.apply?.(v),
+      save: (n, opts) => controllerRef.current?.savedViews?.save?.(n, opts),
+      remove: (id) => controllerRef.current?.savedViews?.remove?.(id),
+    },
+  };
+}
+
 /**
  * @param {object} [state]
  * @param {object} [state.controller] AppController instance.
@@ -78,32 +121,7 @@ export function useWebMcpTools({
       return undefined;
     }
     const abortController = new AbortController();
-    const proxyController = {
-      getBookmarks: () =>
-        controllerRef.current ? controllerRef.current.getBookmarks() : (listRef.current ?? []),
-      getDisplayedBookmarks: () =>
-        controllerRef.current
-          ? controllerRef.current.getDisplayedBookmarks()
-          : (listRef.current ?? []),
-      getActiveStoreType: () => controllerRef.current?.getActiveStoreType?.() ?? "unknown",
-      getUiState: () => controllerRef.current?.getUiState?.() ?? {},
-      semanticSearch: (q, list) => controllerRef.current?.semanticSearch?.(q, list) ?? [],
-      setAgentPlan: (steps, opts) => controllerRef.current?.setAgentPlan?.(steps, opts),
-      setManualFilters: (next) => controllerRef.current?.setManualFilters?.(next),
-      clearFilters: (target) => controllerRef.current?.clearFilters?.(target),
-      navigate: (dest) => controllerRef.current?.navigate?.(dest),
-      setLayout: (patch) => controllerRef.current?.setLayout?.(patch),
-      setSelection: (ids) => controllerRef.current?.setSelection?.(ids),
-      openBookmark: (b) => controllerRef.current?.openBookmark?.(b),
-      openBookmarkEditor: (b) => controllerRef.current?.openBookmarkEditor?.(b),
-      savedViews: {
-        list: () => controllerRef.current?.savedViews?.list?.() ?? [],
-        getActiveId: () => controllerRef.current?.savedViews?.getActiveId?.() ?? null,
-        apply: (v) => controllerRef.current?.savedViews?.apply?.(v),
-        save: (n, opts) => controllerRef.current?.savedViews?.save?.(n, opts),
-        remove: (id) => controllerRef.current?.savedViews?.remove?.(id),
-      },
-    };
+    const proxyController = buildProxyController(controllerRef, listRef);
 
     registerWebMcpTools({
       modelContext: document.modelContext,

@@ -633,8 +633,12 @@ const BookmarkApp = () => {
     setIsModalOpen(true);
   }, []);
 
+  const [stagedImport, setStagedImport] = useState(null);
   const handleImportExportOpen = useCallback(() => setIsImportExportModalOpen(true), []);
-  const handleImportExportClose = useCallback(() => setIsImportExportModalOpen(false), []);
+  const handleImportExportClose = useCallback(() => {
+    setIsImportExportModalOpen(false);
+    setStagedImport(null);
+  }, []);
 
   // #44: A tidy-up is a proposal. The model answers, the diff is reviewed, and
   // only what the user keeps is written — through the bulk-edit path, so the whole
@@ -1063,6 +1067,22 @@ const BookmarkApp = () => {
     setSelection,
     openBookmark,
     openBookmarkEditor: handleEditBookmark,
+    saveBookmark: (b) => saveBookmark(b, showCustomMessage),
+    applyBulkEdit,
+    stageChangeReview: (title, rows) => setReview({ title, rows }),
+    stageDeletion,
+    deleteBookmarksDirect: async (ids) => {
+      await deleteBookmarks(ids);
+      clearSelectedBookmarks();
+    },
+    persistSortedOrder,
+    undoLast: undo.undoLast,
+    refreshBookmarks: () => storeRef.current?.list?.(),
+    followFolder,
+    stageImport: (payload) => {
+      setStagedImport(payload);
+      setIsImportExportModalOpen(true);
+    },
     views,
     applyView,
     saveView,
@@ -2030,6 +2050,7 @@ const BookmarkApp = () => {
             onImportJson={handleImportJson}
             onImportHtml={handleImportHtml}
             showMessage={showCustomMessage}
+            initialPendingImport={stagedImport}
           />
         )}
         {isDeleteConfirmModalOpen && (

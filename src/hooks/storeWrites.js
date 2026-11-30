@@ -29,16 +29,18 @@ export function useStoreWrites({ storeRef, bookmarksRef, remember, setImportProg
       if (bookmarkToSave.id) {
         const { id, ...patch } = bookmarkToSave;
         const previous = bookmarksRef.current.find((b) => b.id === id);
-        await storeRef.current.update(id, { ...patch, updatedAt: new Date().toISOString() });
+        const updatedAt = new Date().toISOString();
+        await storeRef.current.update(id, { ...patch, updatedAt });
         remember({ kind: "edit", previous });
-      } else {
-        const created = await storeRef.current.create({
-          ...bookmarkToSave,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-        remember({ kind: "create", created });
+        return { id, ...patch, updatedAt };
       }
+      const created = await storeRef.current.create({
+        ...bookmarkToSave,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      remember({ kind: "create", created });
+      return created;
     },
     [remember]
   );
