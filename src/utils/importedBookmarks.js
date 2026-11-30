@@ -4,6 +4,7 @@
 // and read by every component afterwards. Normalising once, here, is what keeps
 // the rest of the app from having to defend against each shape separately.
 
+import { isBookmarkUuid } from "./bookmarkUuid.js";
 import { isSafeHttpUrl } from "./url.js";
 
 const MAX_RATING = 5;
@@ -56,6 +57,11 @@ export function readImportedBookmarks(value, { now = new Date().toISOString() } 
       createdAt: asTimestamp(entry.createdAt, now),
       updatedAt: asTimestamp(entry.updatedAt, now),
       urlStatus: URL_STATUSES.has(entry.urlStatus) ? entry.urlStatus : "valid",
+      // #409: the uuid is identity, not content — an export/import round trip
+      // keeps it, so a restored bookmark stays the same bookmark in the cloud
+      // once sync keys documents on it. Any other id in the file is still
+      // dropped: the store assigns ids.
+      ...(isBookmarkUuid(entry.uuid) ? { uuid: entry.uuid } : {}),
     });
   }
 

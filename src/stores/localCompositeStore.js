@@ -152,7 +152,12 @@ export function createLocalCompositeStore(options = {}) {
         if (key?.startsWith(META_KEY_PREFIX)) {
           const id = key.slice(META_KEY_PREFIX.length);
           try {
-            metaMap.set(id, JSON.parse(localStorage.getItem(key)));
+            const parsed = JSON.parse(localStorage.getItem(key));
+            // A value that parses to a primitive was always tolerated as "no
+            // metadata" — the property reads below answered undefined. Keep
+            // that tolerance now that the uuid backfill writes to the object
+            // (#409 review: one malformed entry must not abort the whole list).
+            if (parsed && typeof parsed === "object") metaMap.set(id, parsed);
           } catch {}
         }
       }

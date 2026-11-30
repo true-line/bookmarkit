@@ -118,4 +118,20 @@ describe("per-bookmark uuid (#409)", () => {
     expect(added.find((b) => b.title === "Carried").uuid).toBe(preserved);
     expect(isBookmarkUuid(added.find((b) => b.title === "Fresh").uuid)).toBe(true);
   });
+
+  it("survives a metadata value that parses to a primitive, and mints over it", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const created = await store.create({ title: "Weird", url: "https://weird.example" });
+    localStorage.setItem(`bm_meta:${created.id}`, JSON.stringify("corrupt"));
+
+    const listed = await store.list();
+
+    // The primitive was always "no metadata"; it stays so — the uuid mints
+    // over it instead of the whole list dying on the backfill's assignment.
+    expect(isBookmarkUuid(listed.find((b) => b.id === created.id).uuid)).toBe(true);
+    expect(isBookmarkUuid(JSON.parse(localStorage.getItem(`bm_meta:${created.id}`)).uuid)).toBe(
+      true
+    );
+  });
 });

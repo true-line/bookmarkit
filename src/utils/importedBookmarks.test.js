@@ -112,6 +112,18 @@ describe("readImportedBookmarks (#25)", () => {
     expect(bookmarks[0]).not.toHaveProperty("id");
   });
 
+  // #409: the uuid is the exception — it is identity, so an export/import
+  // round trip keeps a real one and mints fresh for anything else.
+  it("keeps a uuid the file carries, dropping what was never one", () => {
+    const { bookmarks } = read([
+      { url: "https://kept.example/", uuid: "3f2504e0-4f89-4bd3-9a0c-0305e82c3301" },
+      { url: "https://minted.example/", uuid: "42" },
+    ]);
+
+    expect(bookmarks[0].uuid).toBe("3f2504e0-4f89-4bd3-9a0c-0305e82c3301");
+    expect(bookmarks[1].uuid).toBeUndefined();
+  });
+
   it("treats anything that is not an array as nothing to import", () => {
     for (const value of [null, undefined, {}, "[]", 7]) {
       expect(read(value)).toEqual({ bookmarks: [], rejectedCount: 0 });
