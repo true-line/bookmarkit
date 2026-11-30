@@ -594,6 +594,9 @@ describe("firebaseStore parity with the local stores (#359)", () => {
 // storage — not the SDK's web-localStorage default.
 describe("firebaseStore passwordless sign-in (#369)", () => {
   beforeEach(() => {
+    // The web round trip is the default here; the extension-context tests
+    // stub chrome themselves and clean up in a finally.
+    delete globalThis.chrome;
     sdk.auth.length = 0;
     sdk.snapshots.length = 0;
     sdk.paths.length = 0;
@@ -678,6 +681,27 @@ describe("firebaseStore passwordless sign-in (#369)", () => {
     );
 
     expect(savedSignInEmail()).toBeNull();
+  });
+
+  it("in the extension sends the link with the chromiumapp.org return address", async () => {
+    // Chrome blocks web-origin redirects to chrome-extension:// URLs
+    // (about:blank#blocked), so the link's continueUrl is the extension's
+    // chromiumapp.org address. public/background.js intercepts the return
+    // navigation and hands the tab back to chrome-extension://<id>/index.html.
+    globalThis.chrome = { runtime: { id: "abcdefghijklmnopqrst" } };
+    try {
+      const store = await initialized();
+
+      await store.sendSignInLink("reader@example.test");
+
+      const { email, settings } = sdk.sentLinks[0];
+      expect(email).toBe("reader@example.test");
+      expect(settings.handleCodeInApp).toBe(true);
+      expect(settings.url).toBe("https://abcdefghijklmnopqrst.chromiumapp.org/index.html");
+      expect(savedSignInEmail()).toBe("reader@example.test");
+    } finally {
+      delete globalThis.chrome;
+    }
   });
 
   it("completes a landed link and clears the saved address", async () => {

@@ -967,6 +967,15 @@ never be committed.
   too, which is what keeps the web build's unprivileged fetch inside the same
   boundary: the response may be unreadable there, but the request still leaves the
   browser.
+- Firebase passwordless sign-in callbacks in the extension (#369) use
+  `https://<extension-id>.chromiumapp.org/index.html` as `continueUrl` because
+  Chrome blocks web-origin redirects to `chrome-extension://` URLs
+  (`about:blank#blocked`). `public/background.js` observes tab navigations via
+  the existing `https://*/*` host permission (no `tabs` or `identity`
+  permission, no `web_accessible_resources`, and no hosted intermediary),
+  strictly matches this extension's own `chromiumapp.org` host and
+  `mode=signIn` query parameters, and hands the tab to
+  `chrome-extension://<extension-id>/index.html` with the parameters intact.
 - WebMCP tools (#212) are a read-only projection of the in-memory list,
   registered from the full app page only — the popup is too short-lived and the
   service worker has no document — after an explicit per-user opt-in, and only

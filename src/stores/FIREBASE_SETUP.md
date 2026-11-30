@@ -2,27 +2,49 @@
 
 ## Sign-in
 
-The account is a **passwordless email link** (#369), signed in through
+The account is **passwordless** (#369), signed in through
 `firebase/auth/web-extension` — the entry point Firebase documents for code running
 in an extension. No anonymous sign-in exists on any shipped path (`allowAnonymous`
 is an explicit opt-in the tests make), and no password is ever asked for or
-stored: the user types an email, Firebase emails a one-time link, and opening it
-signs in. The first completed link creates the account.
+stored: the user types an email, Firebase emails a one-time link, and clicking it
+returns to the app and signs in. The first completed link creates the account.
 
-The round trip:
+Both surfaces complete sign-in on arrival in `init()`; only the `continueUrl`
+and the extension's callback handoff differ, because Chrome blocks web-origin
+redirects to `chrome-extension://` URLs (`about:blank#blocked`):
+
+**Extension** (`src/stores/signInFlow.js` + `public/background.js`):
+
+1. `sendSignInLink(email)` saves the address under `bookmarkit.signin.email`
+   (in `signIn.js` — deliberately not the SDK's web-localStorage default) and
+   calls `sendSignInLinkToEmail` with
+   `{ url: "https://<extension-id>.chromiumapp.org/index.html", handleCodeInApp: true }`.
+2. Firebase emails the link. Clicking it opens the project's own action handler
+   (`https://<projectId>.firebaseapp.com/__/auth/action`), which checks
+   `<extension-id>.chromiumapp.org` against Authorized domains and redirects the
+   tab to `https://<extension-id>.chromiumapp.org/index.html?...`.
+3. `public/background.js` listens on `chrome.tabs.onUpdated` and
+   `chrome.tabs.onCreated` (using the manifest's existing `https://*/*` host
+   permission — no `tabs`/`identity` permission, no `web_accessible_resources`,
+   and no hosted intermediary). When a tab navigates to this extension's own
+   `chromiumapp.org` address with `mode=signIn`, `oobCode`, and `apiKey`, the
+   worker calls `chrome.tabs.update` to hand the tab directly to
+   `chrome-extension://<extension-id>/index.html?...` with the query parameters
+   intact.
+4. On arrival in `index.html`, `init()` sees
+   `isSignInWithEmailLink(location.href)`, reads the saved address, completes
+   with `signInWithEmailLink(auth, email, location.href)`, scrubs the consumed
+   query parameters via `history.replaceState`, and clears the saved email.
+
+**Web**: the round trip rides directly on the app's own origin.
 
 1. The sign-in screen's one action calls the store's `sendSignInLink(email)`.
-   The store saves the address under its own key (`bookmarkit.signin.email`,
-   in `signIn.js` — deliberately not the SDK's web-localStorage default) and
-   calls `sendSignInLinkToEmail` with `{ url: <this page's index.html>,
-handleCodeInApp: true }`.
-2. Firebase emails the link. It opens the project's own action handler
-   (`https://<projectId>.firebaseapp.com/__/auth/action`), which Firebase
-   provisions for every project — nothing new is hosted — and which redirects
-   to the `continueUrl` after checking it against the project's authorized
-   domains. The extension's `chrome-extension://<extension-id>` must be on
-   that list (Firebase console → Authentication → Settings → Authorized
-   domains).
+   The store saves the address under `bookmarkit.signin.email` and calls
+   `sendSignInLinkToEmail` with `{ url: <this page's index.html>,
+   handleCodeInApp: true }`.
+2. Firebase emails the link. It opens the project's own action handler, which
+   checks the `continueUrl` against the project's authorized domains and
+   redirects to the app's page.
 3. On the load that lands back in the app, `init()` sees
    `isSignInWithEmailLink(location.href)`, reads the saved address, and
    completes with `signInWithEmailLink(auth, email, location.href)`. The store
@@ -31,7 +53,8 @@ handleCodeInApp: true }`.
 Two console toggles gate live testing (not the code): **Email link
 (passwordless) sign-in** under Authentication → Sign-in method → Email/Password
 (the provider itself must be on, even though no password is used), and the
-extension's origin under Authorized domains.
+app's origin under Authorized domains — `<extension-id>.chromiumapp.org` for
+the extension, the web build's own origin for the web target.
 
 init() can stop short of an open collection in exactly two ways, both signals
 for the app rather than failures:

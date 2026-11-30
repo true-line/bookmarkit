@@ -46,6 +46,9 @@ const install = async (bookmarkitChildren) => {
     tabs: {
       create: vi.fn().mockResolvedValue(undefined),
       update: vi.fn().mockResolvedValue(undefined),
+      onCreated: on("tabCreated"),
+      onUpdated: on("tabUpdated"),
+      onRemoved: on("tabRemoved"),
     },
     windows: { create: vi.fn().mockResolvedValue(undefined) },
     bookmarks: {
@@ -250,5 +253,99 @@ describe("context menu quick add (#52)", () => {
     );
 
     expect(chrome.windows.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("Firebase sign-in chromiumapp.org callback (#369)", () => {
+  const callbackUrl =
+    "https://self.chromiumapp.org/index.html?apiKey=k&oobCode=c&mode=signIn&lang=en";
+  const expectedTarget =
+    "chrome-extension://self/index.html?apiKey=k&oobCode=c&mode=signIn&lang=en";
+
+  it("redirects tabs.onUpdated chromiumapp.org sign-in callback to extension index.html", async () => {
+    const chrome = await install(saved);
+
+    listeners.tabUpdated(7, { url: callbackUrl }, { id: 7, url: callbackUrl });
+
+    expect(chrome.tabs.update).toHaveBeenCalledTimes(1);
+    expect(chrome.tabs.update).toHaveBeenCalledWith(7, { url: expectedTarget });
+  });
+
+  it("redirects tabs.onCreated pendingUrl/url and accepts root pathname /", async () => {
+    const chrome = await install(saved);
+    const rootUrl = "https://self.chromiumapp.org/?apiKey=k&oobCode=c&mode=signIn";
+
+    listeners.tabCreated({ id: 11, pendingUrl: callbackUrl });
+    listeners.tabCreated({ id: 12, url: rootUrl });
+
+    expect(chrome.tabs.update).toHaveBeenNthCalledWith(1, 11, { url: expectedTarget });
+    expect(chrome.tabs.update).toHaveBeenNthCalledWith(2, 12, {
+      url: "chrome-extension://self/index.html?apiKey=k&oobCode=c&mode=signIn",
+    });
+  });
+
+  it("supports wrapped ?link= Firebase action links", async () => {
+    const chrome = await install(saved);
+    const inner = "https://proj.firebaseapp.com/__/auth/action?apiKey=k&oobCode=c&mode=signIn";
+    const wrapped = `https://self.chromiumapp.org/index.html?link=${encodeURIComponent(inner)}`;
+
+    listeners.tabUpdated(9, { url: wrapped }, { id: 9, url: wrapped });
+
+    expect(chrome.tabs.update).toHaveBeenCalledTimes(1);
+    expect(chrome.tabs.update).toHaveBeenCalledWith(9, {
+      url: `chrome-extension://self/index.html?link=${encodeURIComponent(inner)}`,
+    });
+  });
+
+  it("deduplicates repeated events for the same tab and resets after navigation, removal, or failure", async () => {
+    const chrome = await install(saved);
+
+    listeners.tabUpdated(5, { url: callbackUrl, status: "loading" }, { id: 5, url: callbackUrl });
+    listeners.tabUpdated(5, { status: "complete" }, { id: 5, url: callbackUrl });
+    expect(chrome.tabs.update).toHaveBeenCalledTimes(1);
+
+    // Tab navigated to the extension page (url changed), clearing deduplication.
+    listeners.tabUpdated(
+      5,
+      { url: expectedTarget, status: "loading" },
+      { id: 5, url: expectedTarget }
+    );
+    listeners.tabUpdated(5, { url: callbackUrl }, { id: 5, url: callbackUrl });
+    expect(chrome.tabs.update).toHaveBeenCalledTimes(2);
+
+    // Tab removal clears deduplication.
+    listeners.tabRemoved(5);
+    listeners.tabUpdated(5, { url: callbackUrl }, { id: 5, url: callbackUrl });
+    expect(chrome.tabs.update).toHaveBeenCalledTimes(3);
+
+    // Rejected tabs.update clears deduplication so a retry can proceed.
+    chrome.tabs.update.mockRejectedValueOnce(new Error("tab busy"));
+    listeners.tabUpdated(6, { url: callbackUrl }, { id: 6, url: callbackUrl });
+    await new Promise((r) => setTimeout(r, 0));
+    listeners.tabUpdated(6, { url: callbackUrl }, { id: 6, url: callbackUrl });
+    expect(chrome.tabs.update).toHaveBeenCalledTimes(5);
+  });
+
+  it("ignores unrelated, cross-extension, malformed, or incomplete URLs", async () => {
+    const chrome = await install(saved);
+
+    const ignored = [
+      "https://other.chromiumapp.org/index.html?apiKey=k&oobCode=c&mode=signIn",
+      "http://self.chromiumapp.org/index.html?apiKey=k&oobCode=c&mode=signIn",
+      "https://self.chromiumapp.org:8443/index.html?apiKey=k&oobCode=c&mode=signIn",
+      "https://self.chromiumapp.org/other.html?apiKey=k&oobCode=c&mode=signIn",
+      "https://self.chromiumapp.org/index.html?apiKey=k&oobCode=c&mode=resetPassword",
+      "https://self.chromiumapp.org/index.html?apiKey=k&mode=signIn",
+      "https://self.chromiumapp.org/index.html?oobCode=c&mode=signIn",
+      "https://self.chromiumapp.org/index.html?link=not-a-valid-url",
+      "https://example.test/index.html?apiKey=k&oobCode=c&mode=signIn",
+    ];
+
+    ignored.forEach((url, idx) => {
+      listeners.tabUpdated(20 + idx, { url }, { id: 20 + idx, url });
+      listeners.tabCreated({ id: 50 + idx, url });
+    });
+
+    expect(chrome.tabs.update).not.toHaveBeenCalled();
   });
 });

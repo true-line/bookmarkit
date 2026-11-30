@@ -1,6 +1,6 @@
 // background.js — the extension's privileged background surface: the ways in that
-// do not go through a page (omnibox, context menu), and the URL check that needs
-// to bypass CORS.
+// do not go through a page (omnibox, context menu, Firebase sign-in callback
+// handoff), and the URL check that needs to bypass CORS.
 //
 // This file is copied into the package verbatim, so it cannot import from src/.
 // Anything mirrored from the app says so at the point of duplication.
@@ -291,4 +291,83 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (title) target.searchParams.set("title", title);
 
   await chrome.windows.create({ url: target.href, type: "popup", width: 400, height: 560 });
+});
+
+// ─── Firebase passwordless sign-in callback (#369) ───────────────────────────
+// Chrome blocks web-origin redirects to chrome-extension:// URLs
+// (about:blank#blocked), so in the extension sendSignInLinkToEmail() uses
+// https://<extension-id>.chromiumapp.org/index.html as its continueUrl. When
+// Firebase's /__/auth/action redirects the tab back to that address, this
+// listener intercepts the navigation under the existing https://*/* host
+// permission and hands the tab directly to the extension's own index.html with
+// the query parameters intact.
+const pendingSignInRedirects = new Map();
+
+function hasSignInParams(params) {
+  return (
+    params.get("mode") === "signIn" &&
+    Boolean(params.get("oobCode")) &&
+    Boolean(params.get("apiKey"))
+  );
+}
+
+function isFirebaseEmailSignInParams(params) {
+  if (hasSignInParams(params)) return true;
+  const nested = params.get("link");
+  if (!nested) return false;
+  try {
+    return hasSignInParams(new URL(nested).searchParams);
+  } catch {
+    return false;
+  }
+}
+
+function signInCallbackTarget(raw) {
+  if (typeof raw !== "string" || !raw.includes(".chromiumapp.org")) return null;
+  const extensionId = chrome.runtime?.id;
+  if (!extensionId) return null;
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  // Compare host (not hostname) so non-default ports are rejected.
+  if (parsed.host.toLowerCase() !== `${extensionId.toLowerCase()}.chromiumapp.org`) return null;
+  if (parsed.pathname !== "/index.html" && parsed.pathname !== "/") return null;
+  if (!isFirebaseEmailSignInParams(parsed.searchParams)) return null;
+
+  const target = new URL(chrome.runtime.getURL("index.html"));
+  target.search = parsed.search;
+  return target.href;
+}
+
+function handleSignInCallback(tabId, candidateUrl, hasUrlChange) {
+  if (typeof tabId !== "number" || tabId < 0) return;
+  const target = signInCallbackTarget(candidateUrl);
+  if (!target) {
+    if (hasUrlChange) pendingSignInRedirects.delete(tabId);
+    return;
+  }
+  if (pendingSignInRedirects.get(tabId) === candidateUrl) return;
+  pendingSignInRedirects.set(tabId, candidateUrl);
+  Promise.resolve(chrome.tabs.update(tabId, { url: target })).catch(() => {
+    pendingSignInRedirects.delete(tabId);
+  });
+}
+
+chrome.tabs.onCreated.addListener((tab) => {
+  const candidate = tab?.pendingUrl || tab?.url;
+  if (candidate) handleSignInCallback(tab.id, candidate, false);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const candidate = changeInfo?.url || tab?.pendingUrl || tab?.url;
+  if (!candidate) return;
+  handleSignInCallback(tabId, candidate, Boolean(changeInfo?.url));
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  pendingSignInRedirects.delete(tabId);
 });
