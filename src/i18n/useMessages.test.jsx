@@ -148,7 +148,7 @@ describe("t.rich", () => {
     const { container } = render(<RichProbe k="help.tipsImportExport" />);
 
     expect(paragraph(container).innerHTML).toBe(
-      "<strong>Import/Export</strong> lets you back up or restore bookmarks from JSON/HTML."
+      "<strong>Import / Export</strong> lets you back up or restore bookmarks from JSON/HTML."
     );
   });
 
@@ -221,7 +221,7 @@ describe("t.rich", () => {
   it("falls back to the plain message when read without t.rich", () => {
     renderProbe({ k: "help.tipsImportExport" });
     expect(
-      screen.getByText("Import/Export lets you back up or restore bookmarks from JSON/HTML.")
+      screen.getByText("Import / Export lets you back up or restore bookmarks from JSON/HTML.")
     ).toBeInTheDocument();
   });
 });

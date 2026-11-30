@@ -80,7 +80,8 @@ export const surfaceMessages = {
       'Use the <strong>Remove Duplicates</strong> button (or type "remove duplicates" into the agent bar) to review duplicates pair by pair — both copies are shown, and nothing goes until you confirm.',
     tipsHeading: "Tips",
     tipsImportExport:
-      "<strong>Import/Export</strong> lets you back up or restore bookmarks from JSON/HTML.",
+      // #368: names the button the way the button is named now.
+      "<strong>Import / Export</strong> lets you back up or restore bookmarks from JSON/HTML.",
   },
 
   // WeeklyDigestView (#296) — the workspace view from `lg` and the sheet's
