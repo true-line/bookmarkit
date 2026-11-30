@@ -840,11 +840,11 @@ consent.
 `src/stores/index.js` selects one of three implementations behind the shared
 bookmark-store contract:
 
-| Store                     | Responsibility                                                                                                                                                                             |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `localCompositeStore.js`  | Default extension store: Chrome bookmarks own title and URL; `localStorage` entries prefixed `bm_meta:` own tags, rating, description, and other metadata.                                 |
-| `chromeBookmarksStore.js` | Direct Chrome Bookmarks API adapter without metadata persistence.                                                                                                                          |
-| `firebaseStore.js`        | Optional Firestore store under `artifacts/<appId>/users/<uid>/bookmarks`, signed in by a passwordless email link (#369); apps are named per project so two stores can coexist in one page. |
+| Store                     | Responsibility                                                                                                                                                                                                          |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `localCompositeStore.js`  | Default extension store: Chrome bookmarks own title and URL; `localStorage` entries prefixed `bm_meta:` own tags, rating, description, other metadata, and the per-bookmark `uuid` the cloud sync layer keys on (#409). |
+| `chromeBookmarksStore.js` | Direct Chrome Bookmarks API adapter without metadata persistence.                                                                                                                                                       |
+| `firebaseStore.js`        | Optional Firestore store under `artifacts/<appId>/users/<uid>/bookmarks`, signed in by a passwordless email link (#369); apps are named per project so two stores can coexist in one page.                              |
 
 Every implementation supports initialization, listing/subscription, single and
 bulk writes, deletion, order persistence, and `teardown()` — which must release

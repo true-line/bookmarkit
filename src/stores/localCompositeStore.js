@@ -4,6 +4,7 @@
 
 import { createChromeBookmarksStore } from "./chromeBookmarksStore.js";
 import { sortBookmarksByField } from "./bookmarkSort.js";
+import { isBookmarkUuid, mintBookmarkUuid } from "../utils/bookmarkUuid.js";
 import { normalizeStatusReason } from "../utils/urlStatus.js";
 
 const META_KEY_PREFIX = "bm_meta:"; // localStorage key prefix
@@ -72,6 +73,9 @@ function mergeNodeWithMeta(node, meta) {
     urlStatusReason: m.urlStatusReason ?? null,
     // #50: written by opening a bookmark, not by editing one. Absent means never.
     lastOpenedAt: m.lastOpenedAt ?? node.lastOpenedAt ?? "",
+    // #409: the cloud-sync identity, minted by the write and read paths below
+    // and kept forever — Chrome's own id changes from device to device.
+    uuid: m.uuid ?? null,
     createdAt: m.createdAt ?? node.createdAt ?? "",
     updatedAt: m.updatedAt ?? node.updatedAt ?? "",
     // Prefer stored folderId label when present, else underlying node folder
@@ -148,11 +152,26 @@ export function createLocalCompositeStore(options = {}) {
         if (key?.startsWith(META_KEY_PREFIX)) {
           const id = key.slice(META_KEY_PREFIX.length);
           try {
-            metaMap.set(id, JSON.parse(localStorage.getItem(key)));
+            const parsed = JSON.parse(localStorage.getItem(key));
+            // A value that parses to a primitive was always tolerated as "no
+            // metadata" — the property reads below answered undefined. Keep
+            // that tolerance now that the uuid backfill writes to the object
+            // (#409 review: one malformed entry must not abort the whole list).
+            if (parsed && typeof parsed === "object") metaMap.set(id, parsed);
           } catch {}
         }
       }
-      return base.map((node) => mergeNodeWithMeta(node, metaMap.get(node.id) ?? {}));
+      return base.map((node) => {
+        const meta = metaMap.get(node.id) ?? {};
+        // #409: identity is minted once and kept. A bookmark that predates the
+        // uuid — created directly in Chrome, or before this existed — gets one
+        // on this read, and every later read of the same node reuses it.
+        if (!isBookmarkUuid(meta.uuid)) {
+          meta.uuid = mintBookmarkUuid();
+          writeMeta(node.id, { ...meta });
+        }
+        return mergeNodeWithMeta(node, meta);
+      });
     },
     /**
      * Reorder persisted bookmark order using underlying chrome store.
@@ -201,6 +220,8 @@ export function createLocalCompositeStore(options = {}) {
       // Save metadata separately
       const now = new Date().toISOString();
       writeMeta(node.id, {
+        // #409: an undo restore or an import may already carry the identity.
+        uuid: isBookmarkUuid(bookmark.uuid) ? bookmark.uuid : mintBookmarkUuid(),
         description: bookmark.description || "",
         tags: bookmark.tags || [],
         rating: bookmark.rating || 0,
@@ -255,6 +276,7 @@ export function createLocalCompositeStore(options = {}) {
         if (!node) continue;
         validIds.add(node.id);
         writeMeta(node.id, {
+          uuid: isBookmarkUuid(b.uuid) ? b.uuid : mintBookmarkUuid(),
           description: b.description || "",
           tags: b.tags || [],
           rating: b.rating || 0,
@@ -283,6 +305,7 @@ export function createLocalCompositeStore(options = {}) {
         if (!node) continue;
 
         writeMeta(node.id, {
+          uuid: isBookmarkUuid(b.uuid) ? b.uuid : mintBookmarkUuid(),
           description: b.description || "",
           tags: b.tags || [],
           rating: b.rating || 0,
