@@ -124,8 +124,11 @@ export const dialogMessages = {
     findArchived: "Find Archived Copies ({count})",
     folderChangeFailed: "Failed to move the bookmark(s). Please try again.",
     folders: "Folders",
-    // `shift` and `e` are the two key caps (t.rich)
-    clickHint: "Click to select, {shift}+click to open, double-click or {e} to edit.",
+    // `shift` and `e` are the two key caps (t.rich). #364: matches the
+    // selection hook's actual gestures — a second click or double-click opens,
+    // the Shift variants and E edit.
+    clickHint:
+      "Click to select, click again or double-click to open, {shift}+click or {e} to edit.",
     htmlParseFailed: "Failed to parse HTML bookmarks.",
     importExport: "Import/Export",
     importNone: "No new bookmarks imported.",
