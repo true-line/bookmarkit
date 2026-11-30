@@ -137,6 +137,10 @@ export const dialogMessages = {
     importProgress: "Importing… {done} / {total}",
     importSkipped: "Skipped {count} duplicate(s).",
     importedCount: "Imported {count} bookmark(s).",
+    // #363: the index lives in IndexedDB, which has no comparable quota — this
+    // only shows when every store refused the save, and stays until one lands.
+    indexSaveFailed:
+      "The search index could not be saved — search still works this session, but your library will be embedded again next time.",
     loadErrorBody: "Nothing has been changed. {error}",
     loadErrorTitle: "Your bookmarks could not be opened",
     loading: "Loading bookmarks...",

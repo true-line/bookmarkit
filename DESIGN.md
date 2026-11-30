@@ -786,7 +786,17 @@ embedding is a different endpoint and a different model, and Grok has none at al
 so putting it on the `LLMProvider` interface would mean a method a third of the
 providers cannot implement.
 
-The index is one value in extension storage: bookmark id to a vector, a fingerprint
+The index is one value under `bookmarkit.semanticIndex`, kept by
+`utils/indexStorage.js`: the plain object in IndexedDB — a `bookmarkit` database
+whose `settings` store takes it without a JSON pass over every float — with the
+settings store behind it as the fallback where IndexedDB is missing and as the
+migration path, a read adopting what the settings store holds and dropping the
+old copy. IndexedDB has no quota comparable to chrome.storage.local's 10 MiB,
+which fit roughly 540 bookmarks on the OpenAI default; past that the old store
+refused the write silently (#363), so a write every store refuses now latches a
+flag the hook reports and the app shows beside its other running states — the
+session keeps its index from memory, and the next one re-embeds. Entries map
+bookmark id to a vector, a fingerprint
 of the text it came from, and what produced it — provider, model, endpoint. Those two
 strings are the whole caching rule: a bookmark is embedded once, an edited one is
 re-embedded, and switching provider or embedding model invalidates every vector at
