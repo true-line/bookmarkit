@@ -13,7 +13,7 @@ import { useCallback, useRef, useState } from "react";
 
 import { embedTexts, embeddingSource, supportsEmbeddings } from "../llm/embeddings.js";
 import { isProviderReady } from "../llm/index.js";
-import { readSetting, writeSetting } from "../utils/extensionStorage.js";
+import { readIndexStore, writeIndexStore } from "../utils/indexStorage.js";
 import {
   contentHash,
   embeddingText,
@@ -22,8 +22,6 @@ import {
   staleBookmarks,
   updateIndex,
 } from "../utils/semanticSearch.js";
-
-const INDEX_KEY = "bookmarkit.semanticIndex";
 
 /** Embedding requests are batched; this is how many bookmarks go in one. */
 const BATCH_SIZE = 50;
@@ -48,13 +46,17 @@ const chunk = (list, size) => {
  * @param {string} params.provider
  * @param {object} params.providerOptions
  * @param {boolean} params.locked #29: an encrypted key nobody unlocked this session.
- * @returns {{indexing: boolean, search: (query: string, bookmarks: object[]) => Promise<string[]>}}
+ * @returns {{indexing: boolean, indexSaveFailed: boolean, search: (query: string, bookmarks: object[]) => Promise<string[]>}}
  *   `search` answers with ranked ids, or an empty list wherever semantic search is
  *   not available — no provider, no embeddings endpoint, a locked key, a failed
- *   request. Callers keep their substring results either way.
+ *   request. Callers keep their substring results either way. `indexSaveFailed`
+ *   is the refused write (#363): the index worked for this session from memory
+ *   but could not be stored, so the next one re-embeds. It latches until a write
+ *   lands, which is what makes it a report rather than a per-search error.
  */
 export function useSemanticSearch({ provider, providerOptions, locked }) {
   const [indexing, setIndexing] = useState(false);
+  const [indexSaveFailed, setIndexSaveFailed] = useState(false);
   const indexRef = useRef(null);
   // The refresh slot (codex-review P1): a search that arrives while the index
   // is being rebuilt waits for that rebuild to commit instead of starting its
@@ -83,10 +85,16 @@ export function useSemanticSearch({ provider, providerOptions, locked }) {
     const source = embeddingSource(chosen, options);
 
     try {
-      if (!indexRef.current) indexRef.current = readIndex(await readSetting(INDEX_KEY));
+      if (!indexRef.current) indexRef.current = readIndex(await readIndexStore());
       const priorRefresh = refreshingRef.current || Promise.resolve();
       const mine = priorRefresh.then(() =>
-        refresh({ provider: chosen, options, source }, bookmarks, indexRef, setIndexing)
+        refresh(
+          { provider: chosen, options, source },
+          bookmarks,
+          indexRef,
+          setIndexing,
+          setIndexSaveFailed
+        )
       );
       // The slot frees whether this refresh committed or failed; the failure
       // itself belongs to this search's own catch below.
@@ -104,7 +112,7 @@ export function useSemanticSearch({ provider, providerOptions, locked }) {
     }
   }, []);
 
-  return { indexing, search };
+  return { indexing, indexSaveFailed, search };
 }
 
 /**
@@ -114,7 +122,13 @@ export function useSemanticSearch({ provider, providerOptions, locked }) {
  * still finds things — and the write happens once at the end, because the index is
  * one value in storage.
  */
-async function refresh({ provider, options, source }, bookmarks, indexRef, setIndexing) {
+async function refresh(
+  { provider, options, source },
+  bookmarks,
+  indexRef,
+  setIndexing,
+  setIndexSaveFailed
+) {
   const stale = staleBookmarks(bookmarks, indexRef.current, source);
   if (stale.length === 0) return;
 
@@ -140,7 +154,11 @@ async function refresh({ provider, options, source }, bookmarks, indexRef, setIn
     if (entries.length === 0) return;
     const liveIds = new Set(bookmarks.map((bookmark) => bookmark.id));
     indexRef.current = updateIndex(indexRef.current, entries, liveIds);
-    await writeSetting(INDEX_KEY, JSON.stringify(indexRef.current));
+    // #363: whether the index was stored is told apart from whether it was
+    // earned. A refused save costs the next session its index, not this one's —
+    // so the flag latches until a write goes through and reads as one report
+    // rather than a failure per search.
+    setIndexSaveFailed(!(await writeIndexStore(indexRef.current)));
   } finally {
     setIndexing(false);
   }

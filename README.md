@@ -523,9 +523,13 @@ after them. Nothing is taken away, so a search never gets worse.
 
 Each bookmark is embedded once and its vector is kept locally, filed under a
 fingerprint of the text it came from — edit a bookmark and only that one is
-re-embedded. After the first search, the only request a search makes is for the
-query itself, which is also why semantic search keeps working when the agent call
-fails: the index is already on your machine.
+re-embedded. The index lives in IndexedDB on your machine, which has no quota
+comparable to extension storage's 10 MiB: a library of thousands keeps its index
+across sessions on the default model. Should every store refuse the save anyway,
+the app says so — search still works, but the next session re-embeds. After the
+first search, the only request a search makes is for the query itself, which is
+also why semantic search keeps working when the agent call fails: the index is
+already on your machine.
 
 With no provider, no key, a provider without embeddings, or a locked key, search is
 exactly the substring search it always was.

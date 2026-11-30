@@ -1792,6 +1792,19 @@ const BookmarkApp = () => {
                   </div>
                 )}
 
+                {/* #363: a refused index save costs the next session its index,
+                not this one's — say so where the other running states live,
+                until a write lands. */}
+                {semantic.indexSaveFailed && (
+                  <div
+                    className="mb-4 p-3 rounded-lg border border-border bg-primary-bg"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <span className="text-sm text-primary-text">{t("app.indexSaveFailed")}</span>
+                  </div>
+                )}
+
                 {/* #54: Only for a real multi-selection — a single click is served
                 by the form. #299: below `lg` the selection's home is the bar
                 at the bottom, and "Bulk Edit" opens this editor as the sheet
