@@ -1,5 +1,13 @@
 # bookmarkit
 
+## 0.20.2
+
+### Patch Changes
+
+- 42b503d: The header hint now describes the gestures that actually happen (#364). Since #191 made the Shift variants edit, the hint still claimed "Shift+click to open, double-click or E to edit" — the reverse of the selection hook's behavior. It now reads "Click to select, click again or double-click to open, Shift+click or E to edit."
+- 2d9757e: Idle states no longer read as lookups that already failed (#366). Options → Model claimed "The endpoint returned no models" the moment the dialog opened, before any request had gone out; the hint now reads "Enter your API key, then Refresh — or type the model id." until a model-list ask has concluded for exactly the staged options, and keeps the failure sentence for an ask that genuinely came back empty. The Broken Links page showed "No archived copy found" on every row before the archive had been asked; a row now reads "Not looked up yet" until its first lookup, and "No archived copy found" only once an ask about that link answered empty. That ask is tracked per address, not per bookmark: editing a bookmark to a new address un-asks it, so the row reads idle again and the next Find Archive Snapshots asks about the address it actually has.
+- a972126: Right-clicking a link now titles the bookmark with the link's own text (#365). The context-menu handler used the page's text selection as the link's title, so a link right-clicked with nothing selected got no title (the popup fell back to the address) and unrelated text selected elsewhere on the page became the bookmark's title. Chrome's context-menu event never carries a link's text, so quick-add now reads the clicked frame once — at the menu click — for the anchor pointing at the link's address and uses its text; the selection is never used, and a link whose anchor cannot be found keeps the address fallback. This adds the `scripting` permission: the lookup is the only code BookmarkIt runs in a page, and it runs only on that menu click.
+
 ## 0.20.1
 
 ### Patch Changes
