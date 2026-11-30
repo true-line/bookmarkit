@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { installFakeChromeBookmarks } from "../test/fakeChromeBookmarks.js";
 import { createLocalCompositeStore, orphanMetaKeys } from "./localCompositeStore.js";
+import { isBookmarkUuid, mintBookmarkUuid } from "../utils/bookmarkUuid.js";
 
 describe("orphanMetaKeys (#16)", () => {
   it("returns bm_meta keys whose bookmark id is no longer valid", () => {
@@ -49,5 +50,88 @@ describe("teardown (#19)", () => {
 
     expect(seen).toEqual([]);
     expect(fake.listenerCount).toBe(0);
+  });
+});
+
+// #409: the per-bookmark uuid — the identity the cloud sync layer will key
+// on, since Chrome's own ids differ per device. Minted on every write path,
+// backfilled on read, and reused forever after.
+describe("per-bookmark uuid (#409)", () => {
+  beforeEach(() => {
+    installFakeChromeBookmarks();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    delete globalThis.chrome;
+  });
+
+  it("mints a stable uuid on create and keeps it on every later read", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+
+    const created = await store.create({ title: "Kept", url: "https://kept.example" });
+
+    expect(isBookmarkUuid(created.uuid)).toBe(true);
+    expect((await store.list()).find((b) => b.id === created.id).uuid).toBe(created.uuid);
+    expect((await store.list()).find((b) => b.id === created.id).uuid).toBe(created.uuid);
+  });
+
+  it("backfills a uuid for bookmarks that predate it, keeping the rest of the metadata", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const created = await store.create({ title: "Old", url: "https://old.example" });
+    // A meta entry from before uuids existed.
+    localStorage.setItem(`bm_meta:${created.id}`, JSON.stringify({ description: "kept meta" }));
+
+    const uuid = (await store.list()).find((b) => b.id === created.id).uuid;
+
+    expect(isBookmarkUuid(uuid)).toBe(true);
+    const stored = JSON.parse(localStorage.getItem(`bm_meta:${created.id}`));
+    expect(stored.uuid).toBe(uuid);
+    expect(stored.description).toBe("kept meta");
+  });
+
+  it("re-mints when what is stored was never a uuid", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const created = await store.create({ title: "Junk", url: "https://junk.example" });
+    localStorage.setItem(`bm_meta:${created.id}`, JSON.stringify({ uuid: "42" }));
+
+    const uuid = (await store.list()).find((b) => b.id === created.id).uuid;
+
+    // Chrome's device-local id shape must never become cloud identity.
+    expect(isBookmarkUuid(uuid)).toBe(true);
+    expect(JSON.parse(localStorage.getItem(`bm_meta:${created.id}`)).uuid).toBe(uuid);
+  });
+
+  it("keeps the uuid an undo restore or import already carries, minting only for missing ones", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const preserved = mintBookmarkUuid();
+
+    const added = await store.bulkAdd([
+      { title: "Carried", url: "https://carried.example", uuid: preserved },
+      { title: "Fresh", url: "https://fresh.example" },
+    ]);
+
+    expect(added.find((b) => b.title === "Carried").uuid).toBe(preserved);
+    expect(isBookmarkUuid(added.find((b) => b.title === "Fresh").uuid)).toBe(true);
+  });
+
+  it("survives a metadata value that parses to a primitive, and mints over it", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const created = await store.create({ title: "Weird", url: "https://weird.example" });
+    localStorage.setItem(`bm_meta:${created.id}`, JSON.stringify("corrupt"));
+
+    const listed = await store.list();
+
+    // The primitive was always "no metadata"; it stays so — the uuid mints
+    // over it instead of the whole list dying on the backfill's assignment.
+    expect(isBookmarkUuid(listed.find((b) => b.id === created.id).uuid)).toBe(true);
+    expect(isBookmarkUuid(JSON.parse(localStorage.getItem(`bm_meta:${created.id}`)).uuid)).toBe(
+      true
+    );
   });
 });
