@@ -224,7 +224,7 @@ describe("context menu quick add (#52)", () => {
         menuItemId: "bookmarkit-quick-add",
         pageUrl: "https://example.test/page",
         linkUrl: "https://linked.test/target",
-        selectionText: "the link text",
+        linkText: "the link text",
       },
       { url: "https://example.test/page", title: "A page" }
     );
@@ -232,6 +232,44 @@ describe("context menu quick add (#52)", () => {
     const url = openedUrl(chrome);
     expect(url.searchParams.get("url")).toBe("https://linked.test/target");
     expect(url.searchParams.get("title")).toBe("the link text");
+  });
+
+  // #365: the selection is the user's, somewhere on the page — the link's own
+  // text (OnClickData.linkText) is its title, not the selection's.
+  it("bookmarks the link with its own text, not the page's selection", async () => {
+    const chrome = await install(saved);
+
+    await listeners.menuClicked(
+      {
+        menuItemId: "bookmarkit-quick-add",
+        pageUrl: "https://example.test/page",
+        linkUrl: "https://linked.test/target",
+        linkText: "the link text",
+        selectionText: "words selected elsewhere on the page",
+      },
+      { url: "https://example.test/page", title: "A page" }
+    );
+
+    const url = openedUrl(chrome);
+    expect(url.searchParams.get("title")).toBe("the link text");
+  });
+
+  // An image link has no text of its own; with no title the popup falls back
+  // to the address.
+  it("leaves a text-less link's title to the popup's fallback", async () => {
+    const chrome = await install(saved);
+
+    await listeners.menuClicked(
+      {
+        menuItemId: "bookmarkit-quick-add",
+        pageUrl: "https://example.test/page",
+        linkUrl: "https://linked.test/cat.jpg",
+      },
+      { url: "https://example.test/page", title: "A page" }
+    );
+
+    const url = openedUrl(chrome);
+    expect(url.searchParams.has("title")).toBe(false);
   });
 
   it("refuses a target it would not open", async () => {

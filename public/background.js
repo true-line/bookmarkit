@@ -286,8 +286,11 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const target = new URL(chrome.runtime.getURL("popup.html"));
   target.searchParams.set("url", url);
   // A link's text is the best title available for it; the page's own title is
-  // wrong for a link and the popup would rather fall back to the address.
-  const title = onALink ? info.selectionText || "" : tab?.title || "";
+  // wrong for a link and the popup would rather fall back to the address. That
+  // text is OnClickData's linkText — the selection is the user's, somewhere on
+  // the page, not the link's name (#365) — and a link without text (an image
+  // link) leaves the title empty for the popup's address fallback.
+  const title = onALink ? info.linkText || "" : tab?.title || "";
   if (title) target.searchParams.set("title", title);
 
   await chrome.windows.create({ url: target.href, type: "popup", width: 400, height: 560 });
