@@ -1077,6 +1077,7 @@ const BookmarkApp = () => {
     },
     persistSortedOrder,
     undoLast: undo.undoLast,
+    refreshBookmarks: () => storeRef.current?.list?.(),
     followFolder,
     stageImport: (payload) => {
       setStagedImport(payload);

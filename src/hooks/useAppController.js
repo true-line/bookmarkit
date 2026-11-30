@@ -41,6 +41,17 @@ function applyPatchesToBookmarks(bookmarks = [], patches = []) {
   return bookmarks.map((b) => (byId.has(b.id) ? { ...b, ...byId.get(b.id) } : b));
 }
 
+async function syncBookmarksSnapshot(latest) {
+  const refresh = latest.current?.refreshBookmarks;
+  if (typeof refresh !== "function") return;
+  try {
+    const fresh = await refresh();
+    if (Array.isArray(fresh)) latest.current.bookmarks = fresh;
+  } catch {
+    // Best-effort snapshot sync; the store subscription still reconciles React state.
+  }
+}
+
 function triggerFileDownload({ filename, mimeType, content }) {
   if (
     typeof document === "undefined" ||
@@ -208,43 +219,43 @@ function buildWriteMethods(latest) {
       latest.current.bookmarks = (latest.current.bookmarks ?? []).filter((b) => !drop.has(b?.id));
     },
 
-    persistSortedOrder: async (orderParams) => latest.current.persistSortedOrder?.(orderParams),
+    persistSortedOrder: async (orderParams) => {
+      await latest.current.persistSortedOrder?.(orderParams);
+      await syncBookmarksSnapshot(latest);
+    },
 
     undoLast: async () => {
-      const s = latest.current;
-      const label = s.getUndoState?.()?.topLabel ?? null;
-      const undone = Boolean(await s.undoLast?.());
+      const label = latest.current.getUndoState?.()?.topLabel ?? null;
+      const undone = Boolean(await latest.current.undoLast?.());
+      if (undone) await syncBookmarksSnapshot(latest);
       return { undone, label: undone ? label : null };
     },
 
     moveBookmarksToFolder: async (ids, targetFolder) => {
-      const s = latest.current;
-      const patches = moveToFolderPatches(s.bookmarks ?? [], ids, targetFolder);
+      const patches = moveToFolderPatches(latest.current.bookmarks ?? [], ids, targetFolder);
       if (patches.length > 0) {
-        await s.applyBulkEdit?.(patches);
-        s.bookmarks = applyPatchesToBookmarks(s.bookmarks, patches);
+        await latest.current.applyBulkEdit?.(patches);
+        latest.current.bookmarks = applyPatchesToBookmarks(latest.current.bookmarks, patches);
       }
       return { updatedCount: patches.length };
     },
 
     renameFolder: async (from, to) => {
-      const s = latest.current;
-      const patches = renameFolderPatches(s.bookmarks ?? [], from, to);
+      const patches = renameFolderPatches(latest.current.bookmarks ?? [], from, to);
       if (patches.length > 0) {
-        await s.applyBulkEdit?.(patches);
-        s.bookmarks = applyPatchesToBookmarks(s.bookmarks, patches);
-        s.followFolder?.(from, to);
+        await latest.current.applyBulkEdit?.(patches);
+        latest.current.bookmarks = applyPatchesToBookmarks(latest.current.bookmarks, patches);
+        latest.current.followFolder?.(from, to);
       }
       return { updatedCount: patches.length };
     },
 
     dissolveFolder: async (path) => {
-      const s = latest.current;
-      const patches = dissolveFolderPatches(s.bookmarks ?? [], path);
+      const patches = dissolveFolderPatches(latest.current.bookmarks ?? [], path);
       if (patches.length > 0) {
-        await s.applyBulkEdit?.(patches);
-        s.bookmarks = applyPatchesToBookmarks(s.bookmarks, patches);
-        s.followFolder?.(path, parentFolder(path));
+        await latest.current.applyBulkEdit?.(patches);
+        latest.current.bookmarks = applyPatchesToBookmarks(latest.current.bookmarks, patches);
+        latest.current.followFolder?.(path, parentFolder(path));
       }
       return { updatedCount: patches.length };
     },

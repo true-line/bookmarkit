@@ -230,4 +230,66 @@ describe("useAppController (#395)", () => {
     expect(stageImport).toHaveBeenCalledWith({ type: "json", count: 1 });
     expect(controller.getUiState().openSurface).toBe("importExport");
   });
+
+  it("synchronizes controller bookmarks snapshot immediately after undoLast and persistSortedOrder", async () => {
+    let controller;
+    let storeState = [{ id: "1", title: "Original", url: "https://a.test" }];
+    const saveBookmark = vi.fn(async (b) => {
+      const next = b.id ? { ...storeState[0], ...b } : { id: "2", ...b };
+      storeState = b.id ? [next] : [...storeState, next];
+      return next;
+    });
+    const undoLast = vi.fn(async () => {
+      storeState = [{ id: "1", title: "Original", url: "https://a.test" }];
+      return true;
+    });
+    const persistSortedOrder = vi.fn(async () => {
+      storeState = [
+        { id: "2", title: "Alpha", url: "https://b.test" },
+        { id: "1", title: "Original", url: "https://a.test" },
+      ];
+    });
+    const refreshBookmarks = vi.fn(async () => storeState);
+    const Probe = ({ props }) => {
+      controller = useAppController(props);
+      return null;
+    };
+
+    render(
+      <Probe
+        props={{
+          bookmarks: storeState,
+          getUndoState: () => ({ depth: 1, topLabel: "Edit" }),
+          saveBookmark,
+          undoLast,
+          persistSortedOrder,
+          refreshBookmarks,
+        }}
+      />
+    );
+
+    // Same-tick edit + undo without any React rerender in between
+    await controller.updateBookmark("1", { title: "Modified" });
+    expect(controller.getBookmarks()[0].title).toBe("Modified");
+
+    expect(await controller.undoLast()).toEqual({ undone: true, label: "Edit" });
+    expect(refreshBookmarks).toHaveBeenCalledTimes(1);
+    expect(controller.getBookmarks()).toEqual([
+      { id: "1", title: "Original", url: "https://a.test" },
+    ]);
+
+    // Same-tick create + undo removes the created item immediately
+    await controller.createBookmark({ title: "Temp", url: "https://temp.test" });
+    expect(controller.getBookmarks()).toHaveLength(2);
+    await controller.undoLast();
+    expect(controller.getBookmarks()).toHaveLength(1);
+
+    // persistSortedOrder syncs the reordered list
+    await controller.persistSortedOrder({ sortBy: "title", order: "asc" });
+    expect(controller.getBookmarks().map((b) => b.id)).toEqual(["2", "1"]);
+
+    // Best-effort refresh failures do not fail undoLast()
+    refreshBookmarks.mockRejectedValueOnce(new Error("transient store error"));
+    expect(await controller.undoLast()).toEqual({ undone: true, label: "Edit" });
+  });
 });
