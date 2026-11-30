@@ -1,5 +1,15 @@
 # bookmarkit
 
+## 0.21.0
+
+### Minor Changes
+
+- f660eaf: Extract the `AppController` facade and canonical tool registry (`src/tools/`) with `collection.read`, `ui.navigation`, and `views.manage` toolsets, and expand WebMCP's default read-only surface (`bookmarks_search`, `bookmarks_get`, `bookmarks_stats`, `folders_list`, `tags_list`, `app_get_state`).
+
+### Patch Changes
+
+- f621c5d: Fix Firebase mode corrupting the bookmarks it creates: the create form's transient `id: null` was stored into Firestore and then read back over the document's real id, so edits duplicated the bookmark and deletes failed. The Firestore document id is now always the bookmark's identity — no write stores an `id` field, and documents written before the fix read back with their real id, so delete and edit work again without a migration.
+
 ## 0.20.3
 
 ### Patch Changes
