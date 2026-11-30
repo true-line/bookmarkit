@@ -326,11 +326,25 @@ describe("Firebase sign-in chromiumapp.org callback (#369)", () => {
     expect(chrome.tabs.update).toHaveBeenCalledTimes(5);
   });
 
+  it("normalizes uppercase scheme/host and drops fragments", async () => {
+    const chrome = await install(saved);
+    const upperWithFragment =
+      "HTTPS://SELF.CHROMIUMAPP.ORG/index.html?apiKey=k&oobCode=c&mode=signIn&lang=en#frag";
+
+    listeners.tabUpdated(8, { url: upperWithFragment }, { id: 8, url: upperWithFragment });
+
+    expect(chrome.tabs.update).toHaveBeenCalledTimes(1);
+    expect(chrome.tabs.update).toHaveBeenCalledWith(8, { url: expectedTarget });
+  });
+
   it("ignores unrelated, cross-extension, malformed, or incomplete URLs", async () => {
     const chrome = await install(saved);
 
     const ignored = [
       "https://other.chromiumapp.org/index.html?apiKey=k&oobCode=c&mode=signIn",
+      "https://evil@self.chromiumapp.org/index.html?apiKey=k&oobCode=c&mode=signIn",
+      "https://self.chromiumapp.org@evil.com/index.html?apiKey=k&oobCode=c&mode=signIn",
+      "https://self.chromiumapp.org./index.html?apiKey=k&oobCode=c&mode=signIn",
       "http://self.chromiumapp.org/index.html?apiKey=k&oobCode=c&mode=signIn",
       "https://self.chromiumapp.org:8443/index.html?apiKey=k&oobCode=c&mode=signIn",
       "https://self.chromiumapp.org/other.html?apiKey=k&oobCode=c&mode=signIn",
@@ -345,6 +359,9 @@ describe("Firebase sign-in chromiumapp.org callback (#369)", () => {
       listeners.tabUpdated(20 + idx, { url }, { id: 20 + idx, url });
       listeners.tabCreated({ id: 50 + idx, url });
     });
+
+    listeners.tabUpdated(-1, { url: callbackUrl }, { id: -1, url: callbackUrl });
+    listeners.tabCreated({ url: callbackUrl });
 
     expect(chrome.tabs.update).not.toHaveBeenCalled();
   });

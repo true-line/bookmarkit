@@ -41,7 +41,7 @@ redirects to `chrome-extension://` URLs (`about:blank#blocked`):
 1. The sign-in screen's one action calls the store's `sendSignInLink(email)`.
    The store saves the address under `bookmarkit.signin.email` and calls
    `sendSignInLinkToEmail` with `{ url: <this page's index.html>,
-   handleCodeInApp: true }`.
+handleCodeInApp: true }`.
 2. Firebase emails the link. It opens the project's own action handler, which
    checks the `continueUrl` against the project's authorized domains and
    redirects to the app's page.

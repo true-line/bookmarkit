@@ -50,7 +50,7 @@ function isPrivateOrLoopbackHost(hostname) {
     if (host.startsWith("fc") || host.startsWith("fd")) return true; // unique-local
     if (host.startsWith("fe80")) return true; // link-local
     const v4 = mappedIpv4(host);
-    if (v4 && isPrivateIpv4(v4)) return true;
+    if (v4 && isPrivateOrLoopbackHost(v4)) return true;
   }
   return false;
 }
@@ -323,7 +323,7 @@ function isFirebaseEmailSignInParams(params) {
 }
 
 function signInCallbackTarget(raw) {
-  if (typeof raw !== "string" || !raw.includes(".chromiumapp.org")) return null;
+  if (typeof raw !== "string" || !raw) return null;
   const extensionId = chrome.runtime?.id;
   if (!extensionId) return null;
   let parsed;
@@ -333,6 +333,7 @@ function signInCallbackTarget(raw) {
     return null;
   }
   if (parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
   // Compare host (not hostname) so non-default ports are rejected.
   if (parsed.host.toLowerCase() !== `${extensionId.toLowerCase()}.chromiumapp.org`) return null;
   if (parsed.pathname !== "/index.html" && parsed.pathname !== "/") return null;
