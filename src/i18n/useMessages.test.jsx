@@ -186,8 +186,10 @@ describe("t.rich", () => {
       />
     );
 
+    // #364: the sentence pinned to the selection hook's actual gestures — a
+    // second click or double-click opens, Shift+click or E edits.
     expect(paragraph(container).innerHTML).toBe(
-      'Click to select, <kbd class="ui-kbd ">Shift</kbd>+click to open, double-click or <kbd class="ui-kbd ">E</kbd> to edit.'
+      'Click to select, click again or double-click to open, <kbd class="ui-kbd ">Shift</kbd>+click or <kbd class="ui-kbd ">E</kbd> to edit.'
     );
   });
 
