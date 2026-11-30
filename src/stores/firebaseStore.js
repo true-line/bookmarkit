@@ -26,6 +26,7 @@ import {
 } from "firebase/firestore";
 import { chunk, MAX_FIRESTORE_BATCH_OPS } from "./batching.js";
 import { sortBookmarksByField } from "./bookmarkSort.js";
+import { extensionReturnUrl, isExtensionContext } from "./signInFlow.js";
 import {
   SIGN_IN_LINK_REFUSED,
   SIGN_IN_REQUIRED,
@@ -428,19 +429,23 @@ export function createFirebaseStore({
       await this.reorderBookmarks(orderedIds);
     },
     // #369: the first half of the passwordless round trip. Firebase emails a
-    // link whose continueUrl is this page (the extension's index.html), so the
-    // action handler lands back where init() can complete the sign-in. The
-    // address is saved for exactly that round trip and not in the SDK's own
-    // web-localStorage slot, which init() does not read.
+    // link; on the web its continueUrl is this page's index.html, and in the
+    // extension it is https://<extension-id>.chromiumapp.org/index.html (which
+    // public/background.js intercepts and hands directly to the extension's
+    // index.html). Either way, the action handler lands back where init()
+    // completes the sign-in. The address is saved for exactly that round trip
+    // and not in the SDK's own web-localStorage slot, which init() does not
+    // read.
     async sendSignInLink(email) {
       if (!auth) throw new Error("firebaseConfig required");
-      const actionCodeSettings = {
-        url: new URL("index.html", location.href).toString(),
-        handleCodeInApp: true,
-      };
       saveSignInEmail(email);
       try {
-        await sendSignInLinkToEmail(auth, email, actionCodeSettings);
+        await sendSignInLinkToEmail(auth, email, {
+          url: isExtensionContext()
+            ? extensionReturnUrl()
+            : new URL("index.html", location.href).toString(),
+          handleCodeInApp: true,
+        });
       } catch (error) {
         // No link went out, so there is no round trip to keep the address for.
         clearSignInEmail();

@@ -314,10 +314,14 @@ Setup, in your own Firebase console:
    though no password is ever used; the first completed link creates the account, so there is no
    separate sign-up step.
 3. Authorize the app's origin: Authentication → Settings → Authorized domains → add
-   `chrome-extension://<extension-id>`. The emailed link lands back in the app through the project's
-   own action handler (`https://<projectId>.firebaseapp.com/__/auth/action`), which Firebase
-   provisions for every project and which checks its destination against this list — nothing new is
-   hosted and no redirect service is needed.
+   `<extension-id>.chromiumapp.org` for the extension (for the web app, add its own origin instead).
+   The emailed link runs through the project's own action handler
+   (`https://<projectId>.firebaseapp.com/__/auth/action`), which Firebase provisions for every
+   project and which checks its destination against this list. Because Chrome blocks web-origin
+   redirects to `chrome-extension://` URLs (`about:blank#blocked`), the extension's link names
+   `https://<extension-id>.chromiumapp.org/index.html` as its return and the extension's
+   background service worker intercepts that callback and hands the tab directly to the extension's
+   `index.html` — nothing new is hosted and no intermediary redirect service is needed.
 4. Deploy the rules so each account reaches only its own bookmarks: `firebase deploy --only
 firestore` (the repository ships `firebase.json` + `firestore.rules`), or paste the rules text
    from the wizard into Firestore → Rules.
