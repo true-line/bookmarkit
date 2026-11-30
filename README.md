@@ -32,7 +32,10 @@ The project is built with Vite, styled with Tailwind CSS, and designed for flexi
     narrow ones
   - A maintenance footer with **Check Links**, **Remove Duplicates**,
     **Import / Export** and **Options** — the same actions and dialogs as the
-    header's buttons, in the rail and in the drawer alike
+    header's buttons on wide windows, in the rail and in the drawer alike.
+    On narrow windows the drawer is these actions' only home: the header's
+    strip keeps just the view selector (until the phone widths, where it
+    leaves too) and the contextual clear-search
   - A collapse toggle that folds the rail to a 64px mini rail — icon rows that
     name themselves on hover, the folder tree and the maintenance footer among
     them — folding the workspace, header and toast dock inward with it. The
@@ -144,9 +147,12 @@ The project is built with Vite, styled with Tailwind CSS, and designed for flexi
 - AI agent bar: press **Cmd/Ctrl+K** anywhere and type a natural-language query. With a provider
   configured the bar opens with the input focused; without one, the shortcut shows a notice pointing
   at Options instead.
-- Options: button in the header. Typing “options” in the agent bar works too.
-- Import / Export: button in the header for JSON/HTML/Markdown.
-- Remove Duplicates: button in the header or type “remove duplicates”.
+- Options: button in the header on wide windows, the drawer's maintenance
+  footer on narrow ones. Typing “options” in the agent bar works too.
+- Import / Export: button in the header on wide windows (the drawer's footer
+  on narrow ones) for JSON/HTML/Markdown.
+- Remove Duplicates: button in the header on wide windows (the drawer's
+  footer on narrow ones) or type “remove duplicates”.
 
 ## Getting started
 
@@ -241,7 +247,8 @@ Permissions requested (`public/manifest.json`):
 
 ## Configure AI providers
 
-You can configure everything at runtime in the Options dialog (the header button; once a provider is
+You can configure everything at runtime in the Options dialog (the header
+button on wide windows, the drawer's footer on narrow ones; once a provider is
 set up, typing “options” in the agent bar opens it too). Settings persist per browser in
 localStorage. Until a remote provider has a key — or you pick a local one — the Cmd/Ctrl+K shortcut
 answers with a notice rather than opening the agent bar, so the gate is met at press time.
