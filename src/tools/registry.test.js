@@ -279,4 +279,136 @@ describe("tools/registry (#395)", () => {
       })
     ).toEqual([]);
   });
+
+  it("blocks separator-variant capabilities, schema additionalProperties schemas, and runtime denied keys", async () => {
+    const reg = createToolRegistry([]);
+    for (const bad of [
+      { capability: "secrets_read", toolset: "collection.read", name: "t1" },
+      { capability: "SECRETSREAD", toolset: "collection.read", name: "t2" },
+      { capability: "permissions-manage", toolset: "collection.read", name: "t3" },
+      { capability: "ok.cap", toolset: "secrets_write", name: "t4" },
+      { capability: "ok.cap", toolset: "collection.read", name: "llm_api_key" },
+    ]) {
+      expect(() =>
+        reg.register({
+          ...bad,
+          risk: RISK_TIERS.READ,
+          surfaces: [SURFACES.BUILTIN],
+          inputSchema: { type: "object", properties: {}, additionalProperties: false },
+          execute: () => okResult({}),
+        })
+      ).toThrow(/security denylist/);
+    }
+
+    expect(() =>
+      reg.register({
+        name: "open_map_secret",
+        toolset: "collection.read",
+        capability: "ok.cap",
+        risk: RISK_TIERS.READ,
+        surfaces: [SURFACES.BUILTIN],
+        inputSchema: {
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            properties: { apiKey: { type: "string" } },
+          },
+        },
+        execute: () => okResult({}),
+      })
+    ).toThrow(/security denylist/);
+
+    const spy = vi.fn(() => okResult({}));
+    const openReg = createToolRegistry([
+      {
+        name: "save_open_plan",
+        toolset: "views.manage",
+        capability: "views.save",
+        risk: RISK_TIERS.UI,
+        surfaces: [SURFACES.BUILTIN],
+        inputSchema: {
+          type: "object",
+          properties: {
+            plan: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  action: { type: "string" },
+                  parameters: { type: "object", additionalProperties: true },
+                },
+                additionalProperties: false,
+              },
+            },
+          },
+          additionalProperties: false,
+        },
+        execute: spy,
+      },
+    ]);
+
+    for (const secretKey of [
+      "apiKey",
+      "api_key",
+      "api key",
+      "api.key",
+      "baseUrl",
+      "passphrase",
+      "auth_token",
+    ]) {
+      const blocked = await openReg.executeTool(
+        "save_open_plan",
+        {
+          plan: [{ action: "searchBookmarks", parameters: { nested: { [secretKey]: "x" } } }],
+        },
+        {
+          surface: SURFACES.BUILTIN,
+          enabledToolsets: ["views.manage"],
+          writePolicy: WRITE_POLICIES.DIRECT_WITH_UNDO,
+        }
+      );
+      expect(blocked.ok).toBe(false);
+      expect(blocked.error.code).toBe(ERROR_CODES.POLICY_DENIED);
+    }
+    expect(spy).not.toHaveBeenCalled();
+
+    // Fails closed when custom validation produces an object nested past inspection depth
+    let deepArgs = { safe: "leaf" };
+    for (let i = 0; i < 18; i += 1) deepArgs = { child: deepArgs };
+    const deepReg = createToolRegistry([
+      {
+        name: "custom_validated",
+        toolset: "collection.read",
+        capability: "ok.cap",
+        risk: RISK_TIERS.READ,
+        surfaces: [SURFACES.BUILTIN],
+        inputSchema: { type: "object", properties: {} },
+        validate: (raw) => ({ valid: true, sanitized: raw, errors: [] }),
+        execute: spy,
+      },
+    ]);
+    const deepBlocked = await deepReg.executeTool("custom_validated", deepArgs, {
+      surface: SURFACES.BUILTIN,
+      enabledToolsets: ["collection.read"],
+    });
+    expect(deepBlocked.ok).toBe(false);
+    expect(deepBlocked.error.code).toBe(ERROR_CODES.POLICY_DENIED);
+    expect(spy).not.toHaveBeenCalled();
+
+    const deniedSavedView = await defaultRegistry.executeTool(
+      "saved_views_save",
+      {
+        name: "Bad View",
+        plan: [{ action: "searchBookmarks", parameters: { api_key: "leaked" } }],
+      },
+      {
+        controller: { savedViews: { save: vi.fn() } },
+        surface: SURFACES.BUILTIN,
+        enabledToolsets: ["views.manage"],
+        writePolicy: WRITE_POLICIES.DIRECT_WITH_UNDO,
+      }
+    );
+    expect(deniedSavedView.ok).toBe(false);
+    expect(deniedSavedView.error.code).toBe(ERROR_CODES.POLICY_DENIED);
+  });
 });

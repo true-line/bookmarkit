@@ -136,4 +136,20 @@ describe("the week's actions (#50)", () => {
       normalizeSteps([{ action: "sortBookmarks", parameters: { sortBy: "lastOpenedAt" } }])
     ).toEqual([{ action: "sortBookmarks", parameters: { sortBy: "lastOpenedAt", order: "asc" } }]);
   });
+
+  it("normalizes findInFolder and findUntagged steps", () => {
+    expect(
+      normalizeSteps([
+        { action: "findInFolder", parameters: { folder: " Work // ML " } },
+        { action: "findInFolder", parameters: { folder: "/" } },
+        { action: "findInFolder", parameters: { unfiled: true } },
+        { action: "findInFolder", parameters: {} },
+        { action: "findUntagged" },
+      ])
+    ).toEqual([
+      { action: "findInFolder", parameters: { folder: "Work/ML" } },
+      { action: "findInFolder", parameters: { unfiled: true } },
+      { action: "findUntagged", parameters: {} },
+    ]);
+  });
 });

@@ -4,18 +4,29 @@
 
 import { useMemo, useRef } from "react";
 import { mergeAgentPlan } from "../utils/bookmarkFilters.js";
+import { EMPTY_FILTERS } from "../utils/manualFilters.js";
+
+const SURFACE_CHECKS = [
+  ["wizardOpen", "storageWizard"],
+  ["isOptionsOpen", "options"],
+  ["isHelpModalOpen", "help"],
+  ["isImportExportModalOpen", "importExport"],
+  ["isModalOpen", "bookmarkForm"],
+  ["isDeleteConfirmModalOpen", "deleteConfirm"],
+  ["isMessageModalOpen", "message"],
+  ["review", "changeReview"],
+  ["duplicateReview", "duplicateReview"],
+  ["isAgentBarOpen", "agentBar"],
+  ["navDrawerOpen", "navDrawer"],
+  ["bulkEditorOpen", "bulkEdit"],
+  ["digest", "digest"],
+  ["linkHealthOpen", "linkHealth"],
+];
 
 function computeOpenSurface(s) {
-  if (s.wizardOpen) return "storageWizard";
-  if (s.isOptionsOpen) return "options";
-  if (s.isHelpModalOpen) return "help";
-  if (s.isImportExportModalOpen) return "importExport";
-  if (s.isModalOpen) return "bookmarkForm";
-  if (s.isDeleteConfirmModalOpen) return "deleteConfirm";
-  if (s.review) return "changeReview";
-  if (s.duplicateReview) return "duplicateReview";
-  if (s.digest) return "digest";
-  if (s.linkHealthOpen) return "linkHealth";
+  for (const [prop, surface] of SURFACE_CHECKS) {
+    if (s[prop]) return surface;
+  }
   return "list";
 }
 
@@ -68,19 +79,31 @@ export function useAppController(params = {}) {
       setAgentPlan: (steps, { merge = false } = {}) => {
         const s = latest.current;
         const nextPlan = merge ? mergeAgentPlan(s.lastAction, steps) : steps;
-        s.setLastAction?.(nextPlan.length === 1 ? nextPlan[0] : nextPlan);
+        const committed = nextPlan.length === 1 ? nextPlan[0] : nextPlan;
+        // Keep latest.current synchronized so same-tick merge/read calls do not lose updates.
+        s.lastAction = committed;
+        s.setLastAction?.(committed);
         return nextPlan;
       },
 
       setManualFilters: (nextFilters) => {
+        latest.current.manualFilters = nextFilters;
         latest.current.setManualFilters?.(nextFilters);
       },
 
       clearFilters: (target) => {
         const s = latest.current;
-        if (target === "manual") s.clearManualFilters?.();
-        else if (target === "agent") s.resetSearch?.();
-        else if (target === "both") s.clearAllFilters?.();
+        if (target === "manual") {
+          s.manualFilters = EMPTY_FILTERS;
+          s.clearManualFilters?.();
+        } else if (target === "agent") {
+          s.lastAction = null;
+          s.resetSearch?.();
+        } else if (target === "both") {
+          s.manualFilters = EMPTY_FILTERS;
+          s.lastAction = null;
+          s.clearAllFilters?.();
+        }
       },
 
       navigate: async (destination) => {
@@ -117,7 +140,15 @@ export function useAppController(params = {}) {
       savedViews: {
         list: () => latest.current.views ?? [],
         getActiveId: () => latest.current.activeViewId ?? null,
-        apply: (view) => latest.current.applyView?.(view),
+        apply: (view) => {
+          const s = latest.current;
+          if (view && typeof view === "object") {
+            if (view.id !== undefined) s.activeViewId = view.id;
+            if (view.filters !== undefined) s.manualFilters = view.filters;
+            if (Array.isArray(view.plan)) s.lastAction = view.plan.length > 0 ? view.plan : null;
+          }
+          return s.applyView?.(view);
+        },
         save: (name, { filters, plan } = {}) => {
           const s = latest.current;
           return Boolean(

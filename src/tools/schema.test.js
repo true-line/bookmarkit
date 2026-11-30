@@ -99,5 +99,52 @@ describe("tools/schema (#395)", () => {
     const res2 = validateAgainstSchema(schema, { constructor: { prototype: {} } });
     expect(res2.valid).toBe(false);
     expect(res2.errors.join(";")).toMatch(/Forbidden property/);
+
+    const nestedOpenSchema = {
+      type: "object",
+      properties: {
+        plan: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              action: { type: "string" },
+              parameters: { type: "object", additionalProperties: true },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    };
+
+    const nestedProto = JSON.parse(
+      '{"plan":[{"action":"searchBookmarks","parameters":{"nested":{"__proto__":{"polluted":true}}}}]}'
+    );
+    const res3 = validateAgainstSchema(nestedOpenSchema, nestedProto);
+    expect(res3.valid).toBe(false);
+    expect(res3.errors.join(";")).toMatch(/Forbidden property/);
+
+    const nestedArrProto = JSON.parse(
+      '{"plan":[{"action":"searchBookmarks","parameters":{"list":[{"constructor":{}}]}}]}'
+    );
+    const res4 = validateAgainstSchema(nestedOpenSchema, nestedArrProto);
+    expect(res4.valid).toBe(false);
+    expect(res4.errors.join(";")).toMatch(/Forbidden property/);
+
+    let deep = { leaf: 1 };
+    for (let i = 0; i < 15; i += 1) deep = { child: deep };
+    const res5 = validateAgainstSchema(nestedOpenSchema, {
+      plan: [{ action: "searchBookmarks", parameters: deep }],
+    });
+    expect(res5.valid).toBe(false);
+    expect(res5.errors.join(";")).toMatch(/maximum nesting depth/);
+
+    for (const badVal of [() => {}, Symbol("x"), BigInt(1), Number.NaN, Number.POSITIVE_INFINITY]) {
+      const resBad = validateAgainstSchema(nestedOpenSchema, {
+        plan: [{ action: "searchBookmarks", parameters: { val: badVal } }],
+      });
+      expect(resBad.valid).toBe(false);
+    }
   });
 });

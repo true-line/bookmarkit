@@ -49,7 +49,7 @@ const PROPOSE_ALLOWED_RISKS = new Set([
 const normalizeKey = (value) =>
   String(value ?? "")
     .toLowerCase()
-    .replace(/[_-]/gu, "");
+    .replace(/[^a-z0-9]/gu, "");
 
 export const HARD_DENIED_CAPABILITIES = new Set([
   "secrets.read",
@@ -62,6 +62,10 @@ export const HARD_DENIED_CAPABILITIES = new Set([
   "webmcp.toggle",
   "agent.policy",
 ]);
+
+const NORMALIZED_DENIED_CAPABILITIES = new Set(
+  [...HARD_DENIED_CAPABILITIES].map((entry) => normalizeKey(entry))
+);
 
 export const HARD_DENIED_PARAM_KEYS = new Set([
   "apikey",
@@ -87,6 +91,28 @@ function checkSchemaKeys(schema, toolName, path) {
     checkSchemaKeys(propSchema, toolName, fullPath);
   }
   if (schema.items) checkSchemaKeys(schema.items, toolName, `${path}[]`);
+  if (schema.additionalProperties && typeof schema.additionalProperties === "object") {
+    checkSchemaKeys(schema.additionalProperties, toolName, `${path}.*`);
+  }
+}
+
+function findDeniedArgKey(value, path = "args", depth = 0) {
+  if (!value || typeof value !== "object") return null;
+  if (depth > 16) return path;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const hit = findDeniedArgKey(value[i], `${path}[${i}]`, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  for (const [key, entry] of Object.entries(value)) {
+    const nextPath = `${path}.${key}`;
+    if (HARD_DENIED_PARAM_KEYS.has(normalizeKey(key))) return nextPath;
+    const hit = findDeniedArgKey(entry, nextPath, depth + 1);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function assertSafeDefinition(def) {
@@ -103,13 +129,14 @@ function assertSafeDefinition(def) {
   ) {
     throw new Error(`Tool "${def.name}" must specify valid surfaces.`);
   }
-  const normalizedCap = String(def.capability ?? "").toLowerCase();
-  const normalizedToolset = String(def.toolset ?? "").toLowerCase();
   if (
-    HARD_DENIED_CAPABILITIES.has(normalizedCap) ||
-    HARD_DENIED_CAPABILITIES.has(normalizedToolset)
+    NORMALIZED_DENIED_CAPABILITIES.has(normalizeKey(def.capability)) ||
+    NORMALIZED_DENIED_CAPABILITIES.has(normalizeKey(def.toolset)) ||
+    NORMALIZED_DENIED_CAPABILITIES.has(normalizeKey(def.name))
   ) {
-    throw new Error(`Capability "${def.capability}" is blocked by the security denylist.`);
+    throw new Error(
+      `Capability "${def.capability || def.toolset || def.name}" is blocked by the security denylist.`
+    );
   }
   checkSchemaKeys(def.inputSchema, def.name, "args");
 }
@@ -207,6 +234,14 @@ export function createToolRegistry(initialDefinitions = []) {
 
     if (!validation.valid) {
       return errorResult(ERROR_CODES.VALIDATION_ERROR, validation.errors.join("; "));
+    }
+
+    const deniedArgPath = findDeniedArgKey(validation.sanitized);
+    if (deniedArgPath) {
+      return errorResult(
+        ERROR_CODES.POLICY_DENIED,
+        `Argument "${deniedArgPath}" is blocked by the security denylist.`
+      );
     }
 
     const effectiveArgs = clampArgsForPolicy(def, validation.sanitized, writePolicy);

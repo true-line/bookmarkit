@@ -96,6 +96,38 @@ describe("ui.navigation tools (#395)", () => {
       unratedOnly: true,
       folder: "Work/ML",
     });
+
+    // Picking minRating: 0 ("Any") clears unratedOnly in merge mode
+    const clearedUnrated = executeSetManualFilters({ minRating: 0 }, ctrl);
+    expect(clearedUnrated.data.filters).toMatchObject({ minRating: 0, unratedOnly: false });
+
+    // Clearing unfiled with `unfiled: false` leaves a named folder intact
+    const keepNamed = executeSetManualFilters({ unfiled: false }, ctrl);
+    expect(keepNamed.data.filters.folder).toBe("Work/ML");
+
+    // Switching to UNFILED then passing `unfiled: false` clears the unfiled filter
+    executeSetManualFilters({ unfiled: true }, ctrl);
+    const clearedUnfiled = executeSetManualFilters({ unfiled: false }, ctrl);
+    expect(clearedUnfiled.data.filters.folder).toBe("");
+  });
+
+  it("supports folder, unfiled, unratedOnly, and untagged in view_set_agent_filter", () => {
+    const ctrl = makeController();
+    executeSetAgentFilter({ folder: " Work / ML ", unratedOnly: true, untagged: true }, ctrl);
+    expect(ctrl.setAgentPlan).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ action: "findInFolder", parameters: { folder: "Work/ML" } }),
+        expect.objectContaining({ action: "filterByRating", parameters: { exact: 0 } }),
+        expect.objectContaining({ action: "findUntagged", parameters: {} }),
+      ]),
+      { merge: false }
+    );
+
+    executeSetAgentFilter({ unfiled: true, folder: "Ignored" }, ctrl);
+    expect(ctrl.setAgentPlan).toHaveBeenLastCalledWith(
+      [expect.objectContaining({ action: "findInFolder", parameters: { unfiled: true } })],
+      { merge: false }
+    );
   });
 
   it("clears filters, navigates destinations, and updates layout", async () => {

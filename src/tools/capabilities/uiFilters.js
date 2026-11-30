@@ -43,13 +43,35 @@ const MANUAL_SORT_ENUM = [
 ];
 
 function addRatingStep(steps, args) {
+  if (args.unratedOnly === true) {
+    steps.push({ action: "filterByRating", parameters: { exact: 0 }, priority: 5 });
+    return;
+  }
   const parameters = {};
   if (args.minRating !== undefined) parameters.minRating = args.minRating;
   if (args.maxRating !== undefined) parameters.maxRating = args.maxRating;
   if (args.exactRating !== undefined) parameters.exact = args.exactRating;
   if (Object.keys(parameters).length > 0) {
-    steps.push({ action: "filterByRating", parameters, priority: 4 });
+    steps.push({ action: "filterByRating", parameters, priority: 5 });
   }
+}
+
+function addScopeAndStateSteps(steps, args) {
+  const folder = typeof args.folder === "string" ? normalizeFolderPath(args.folder) : "";
+  if (args.unfiled === true) {
+    steps.push({ action: "findInFolder", parameters: { unfiled: true }, priority: 4 });
+  } else if (folder) {
+    steps.push({
+      action: "findInFolder",
+      parameters: { folder },
+      priority: 4,
+    });
+  }
+  if (args.brokenOnly === true)
+    steps.push({ action: "findBrokenLinks", parameters: {}, priority: 6 });
+  if (args.neverOpened === true)
+    steps.push({ action: "findNeverOpened", parameters: {}, priority: 7 });
+  if (args.untagged === true) steps.push({ action: "findUntagged", parameters: {}, priority: 8 });
 }
 
 function addSortAndLimitSteps(steps, args) {
@@ -58,7 +80,7 @@ function addSortAndLimitSteps(steps, args) {
     steps.push({
       action: "sortBookmarks",
       parameters: { sortBy, order: args.order || "asc" },
-      priority: 7,
+      priority: 9,
     });
   }
   if (args.limit !== undefined) {
@@ -69,7 +91,7 @@ function addSortAndLimitSteps(steps, args) {
         direction: args.limitDirection || "first",
         scope: "current",
       },
-      priority: 8,
+      priority: 10,
     });
   }
 }
@@ -98,11 +120,8 @@ function buildAgentPlanSteps(args) {
       priority: 3,
     });
   }
+  addScopeAndStateSteps(steps, args);
   addRatingStep(steps, args);
-  if (args.brokenOnly === true)
-    steps.push({ action: "findBrokenLinks", parameters: {}, priority: 5 });
-  if (args.neverOpened === true)
-    steps.push({ action: "findNeverOpened", parameters: {}, priority: 6 });
   addSortAndLimitSteps(steps, args);
   return steps;
 }
@@ -134,7 +153,7 @@ function patchRatingFields(next, input) {
   }
   if (input.minRating !== undefined) {
     next.minRating = input.minRating;
-    if (input.minRating > 0 || input.unratedOnly === false) next.unratedOnly = false;
+    next.unratedOnly = false;
     return;
   }
   if (input.unratedOnly === false) next.unratedOnly = false;
@@ -146,8 +165,13 @@ function patchManualFilterFields(next, input) {
   }
   if (input.includeTags !== undefined) next.includeTags = [...input.includeTags];
   if (input.excludeTags !== undefined) next.excludeTags = [...input.excludeTags];
-  if (input.unfiled === true) next.folder = UNFILED;
-  else if (input.folder !== undefined) next.folder = normalizeFolderPath(input.folder);
+  if (input.unfiled === true) {
+    next.folder = UNFILED;
+  } else if (input.folder !== undefined) {
+    next.folder = normalizeFolderPath(input.folder);
+  } else if (input.unfiled === false && next.folder === UNFILED) {
+    next.folder = "";
+  }
   patchRatingFields(next, input);
   return next;
 }
@@ -196,11 +220,15 @@ export const viewSetAgentFilterTool = {
       },
       includeTags: { type: "array", items: { type: "string", maxLength: 100 }, maxItems: 50 },
       excludeTags: { type: "array", items: { type: "string", maxLength: 100 }, maxItems: 50 },
+      folder: { type: "string", maxLength: 500 },
+      unfiled: { type: "boolean" },
       minRating: { type: "integer", minimum: 0, maximum: 5 },
       maxRating: { type: "integer", minimum: 0, maximum: 5 },
       exactRating: { type: "integer", minimum: 0, maximum: 5 },
+      unratedOnly: { type: "boolean" },
       brokenOnly: { type: "boolean" },
       neverOpened: { type: "boolean" },
+      untagged: { type: "boolean" },
       sortBy: { type: "string", enum: AGENT_SORT_ENUM },
       order: { type: "string", enum: ["asc", "desc"] },
       limit: { type: "integer", minimum: 1, maximum: MAX_RESULT_LIMIT },

@@ -109,6 +109,22 @@ describe("collection.read tools (#395)", () => {
         )
       ).data.items.map((i) => i.id)
     ).toEqual(["3"]);
+    expect(
+      (
+        await executeSearchBookmarks(
+          { fieldMatch: { field: "tags", op: "includes", value: "k,A" } },
+          ctrl
+        )
+      ).data.items
+    ).toEqual([]);
+    expect(
+      (
+        await executeSearchBookmarks(
+          { fieldMatch: { field: "tags", op: "includes", value: "chi" } },
+          ctrl
+        )
+      ).data.items.map((i) => i.id)
+    ).toEqual(["4"]);
   });
 
   it("keeps a real folder named 'unfiled' reachable by its own name", async () => {
