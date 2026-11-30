@@ -57,3 +57,38 @@ describe("index.css select width floors", () => {
     }
   );
 });
+
+// #368: the header's segmented view selector joins the coarse-pointer and
+// narrow-viewport 44px floor that components.css raises for its own
+// primitives. The floor cannot live in that sheet's shared media list: it
+// loads before index.css in the app, and `.ui-segmented > button`'s 28px
+// reading is index.css's, so an earlier floor of equal specificity would
+// silently lose in the app (and win in Storybook, where the sheet order
+// flips). Standing after the 28px rule in this file, same-file order decides
+// in both — the same load-order trap the select-width floors above document.
+describe("index.css segmented control touch floor (#368)", () => {
+  const baseLead = "\n.ui-segmented > button {";
+  const mediaSelector = "@media (pointer: coarse), (max-width: 40rem)";
+
+  it("keeps the 28px reading on the base rule", () => {
+    expect(ruleFor(".ui-segmented > button")).toContain("min-height: 28px;");
+  });
+
+  it("raises the buttons to 44px for coarse pointers and narrow viewports", () => {
+    const at = indexCss.indexOf(mediaSelector);
+    expect(at).toBeGreaterThan(-1);
+    // The first rule inside the block is the segmented floor — where the
+    // block ends is where its first declaration ends, so this slice reads
+    // exactly the one rule the floor needs.
+    const block = indexCss.slice(at, indexCss.indexOf("}", at) + 1);
+    expect(block).toContain(".ui-segmented > button");
+    expect(block).toContain("min-height: 44px;");
+  });
+
+  it("stands after the 28px rule, where the cascade keeps it", () => {
+    const base = indexCss.indexOf(baseLead);
+    const floor = indexCss.indexOf(mediaSelector);
+    expect(base).toBeGreaterThan(-1);
+    expect(floor).toBeGreaterThan(base);
+  });
+});

@@ -74,7 +74,9 @@ describe("HelpModal on the unified design system", () => {
     // fragments joined around the element.
     renderHelp();
     const duplicates = screen.getByText("Remove Duplicates");
-    const portability = screen.getByText("Import/Export");
+    // #368: the tip names the button the way the button is named — one
+    // accessible name across the header, the rail and the drawer.
+    const portability = screen.getByText("Import / Export");
 
     expect(duplicates.tagName).toBe("STRONG");
     expect(portability.tagName).toBe("STRONG");

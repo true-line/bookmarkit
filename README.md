@@ -47,7 +47,7 @@ The project is built with Vite, styled with Tailwind CSS, and designed for flexi
   - Examples: “find github”, “find tags: react then sort by rating descending”, “show 3 stars or more”, “remove duplicates”, “clean up my bookmarks”
   - Persist sorted order across all bookmarks (e.g., “reorder descending by title”). A saved order
     is applied within each folder, since a bookmark’s position only exists among its siblings.
-- Import/Export
+- Import / Export
   - JSON array of bookmarks
   - Netscape Bookmark HTML (compatible with browsers’ export files)
   - Markdown link list (`- [Title](url)` bullets)
@@ -145,7 +145,7 @@ The project is built with Vite, styled with Tailwind CSS, and designed for flexi
   configured the bar opens with the input focused; without one, the shortcut shows a notice pointing
   at Options instead.
 - Options: button in the header. Typing “options” in the agent bar works too.
-- Import/Export: button in the header for JSON/HTML/Markdown.
+- Import / Export: button in the header for JSON/HTML/Markdown.
 - Remove Duplicates: button in the header or type “remove duplicates”.
 
 ## Getting started
@@ -376,7 +376,7 @@ Data model:
   `artifacts/<appId>/users/<uid>/bookmarks`, one account per subtree (enforced by the shipped rules)
 - Reorder and live updates are supported via store methods
 
-## Import/Export
+## Import / Export
 
 - JSON
   - Exports an array of bookmark objects
@@ -453,7 +453,7 @@ are hand-writing or scripting the file:
 - reorder ascending by title
 - limit first 10
 - options (opens Options dialog)
-- import or export (opens Import/Export)
+- import or export (opens Import / Export)
 
 The agent plans actions (search, filter, sort, limit, persist reorder) and updates the view accordingly.
 

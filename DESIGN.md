@@ -236,7 +236,11 @@ rating >= 4 then sort by title asc`, the `then` compositions, the
 - **Targets and live regions.** The coarse-pointer 44px floor extends to
   the settings' checkbox rows (`.ui-settings-row`): the label wraps the
   box, so the row is the touch target and carries the height, not the tiny
-  native checkbox inside it. The review dialog's footer count announces
+  native checkbox inside it. The header's segmented view selector joins the
+  same floor (#368): its buttons are index.css's composition, so their 44px
+  rule stands beside — and after — the 28px desktop reading there, where the
+  cascade keeps it in the app and in Storybook alike. The review dialog's
+  footer count announces
   with `aria-live="polite"` as rows tick, instead of waiting for the reader
   to find the footer. Every control in the tree, the filter bar and the
   review dialog is a native button/input/select, so keyboard order is DOM

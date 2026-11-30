@@ -130,7 +130,9 @@ export const dialogMessages = {
     clickHint:
       "Click to select, click again or double-click to open, {shift}+click or {e} to edit.",
     htmlParseFailed: "Failed to parse HTML bookmarks.",
-    importExport: "Import/Export",
+    // #368: one accessible name with the rail's and the drawer's row
+    // (sidebar.importExport) — a voice-control user can say either entrance.
+    importExport: "Import / Export",
     importNone: "No new bookmarks imported.",
     importProgress: "Importing… {done} / {total}",
     importSkipped: "Skipped {count} duplicate(s).",

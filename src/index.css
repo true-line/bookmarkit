@@ -350,6 +350,18 @@ body {
   color: var(--ui-on-primary-container);
 }
 
+/* #368: the segmented control joins the coarse-pointer/narrow-viewport 44px
+   floor (components.css raises its own primitives under the same conditions).
+   The floor stands here — not in components.css's shared media list — because
+   the 28px reading above is this file's and index.css loads after it in the
+   app: same specificity, so a floor declared earlier would silently lose.
+   Same-file order decides in the app and in Storybook alike. */
+@media (pointer: coarse), (max-width: 40rem) {
+  .ui-segmented > button {
+    min-height: 44px;
+  }
+}
+
 /* Saved-view chips: the pressed-state vocabulary on a pill — the active view
    fills with the primary container, the rest stay outlined; the forget ✕ is
    the chip's quiet trailing affordance. */
