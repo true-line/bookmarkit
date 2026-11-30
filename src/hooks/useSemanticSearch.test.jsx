@@ -11,6 +11,9 @@ vi.mock("../llm/embeddings.js", async (importOriginal) => ({
 
 const { useSemanticSearch } = await import("./useSemanticSearch.js");
 const { contentHash, embeddingText } = await import("../utils/semanticSearch.js");
+const { embeddingSource } = await import("../llm/embeddings.js");
+const { INDEX_STORAGE_KEY } = await import("../utils/indexStorage.js");
+const { fakeIndexedDB } = await import("../test/fakeIndexedDB.js");
 
 const INDEX_KEY = "bookmarkit.semanticIndex";
 
@@ -28,7 +31,11 @@ let semantic;
 
 const Probe = (props) => {
   semantic = useSemanticSearch(props);
-  return <span>{semantic.indexing ? "indexing" : "idle"}</span>;
+  return (
+    <span>
+      {semantic.indexing ? "indexing" : "idle"} / {semantic.indexSaveFailed ? "unsaved" : "saved"}
+    </span>
+  );
 };
 
 const setup = (props = {}) =>
@@ -234,5 +241,107 @@ describe("useSemanticSearch (#46)", () => {
     expect(JSON.parse(localStorage.getItem(INDEX_KEY))["0"].hash).toBe(
       contentHash(embeddingText(edited))
     );
+  });
+});
+
+// #363: the index moved to IndexedDB — a storage-layer story, told in
+// utils/indexStorage.test.js. What the hook owns is the rule around it: a
+// refused save is reported once rather than swallowed, and an index read back
+// from storage is one the session does not have to earn again.
+describe("#363: the index and its refused save", () => {
+  beforeEach(() => {
+    // jsdom has no IndexedDB; keep that explicit so the fallback path is the
+    // one under test unless a test installs the fake.
+    vi.stubGlobal("indexedDB", undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("says once that the index could not be saved, until a write lands", async () => {
+    // The issue's test shape: a failing writeSetting. Without IndexedDB the
+    // storage helper writes through to it, so breaking localStorage's setItem
+    // breaks exactly that link.
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota exceeded");
+    });
+    const list = [bookmark("0")];
+    embedTexts.mockResolvedValue([axis(0)]);
+    setup();
+
+    await act(async () => {
+      await semantic.search("first", list);
+    });
+    expect(semantic.indexSaveFailed).toBe(true);
+
+    // A second refused write reports nothing new — the flag, not a fresh error.
+    await act(async () => {
+      await semantic.search("second", list);
+    });
+    expect(semantic.indexSaveFailed).toBe(true);
+
+    // A write that lands clears the report.
+    setItem.mockRestore();
+    await act(async () => {
+      await semantic.search("third", [{ ...list[0], title: "A different title entirely" }]);
+    });
+    expect(semantic.indexSaveFailed).toBe(false);
+  });
+
+  it("keeps a 5,000-bookmark index across sessions on the default model", async () => {
+    // 1,536 dimensions is text-embedding-3-small's — the size the settings
+    // store's 10 MiB quota choked on at roughly 540 bookmarks.
+    const vector = Array.from({ length: 1536 }, (_, i) => (i % 97) / 97);
+    const library = Array.from({ length: 5000 }, (_, i) => bookmark(`bm-${i}`));
+    embedTexts.mockImplementation(async (_provider, _options, texts) => texts.map(() => vector));
+    vi.stubGlobal("indexedDB", fakeIndexedDB());
+    const first = setup();
+
+    await act(async () => {
+      await semantic.search("q", library);
+    });
+
+    // 100 collection batches of 50, plus this session's query.
+    expect(embedTexts.mock.calls).toHaveLength(101);
+    expect(semantic.indexSaveFailed).toBe(false);
+
+    // The next session reads the same IndexedDB and earns only its query.
+    first.unmount();
+    setup();
+
+    let ids;
+    await act(async () => {
+      ids = await semantic.search("a different query", library);
+    });
+
+    expect(embedTexts.mock.calls).toHaveLength(102);
+    // Every stored vector is the query's own, so the ranking tops out at its
+    // limit of 20 — read from storage, not from this session's memory.
+    expect(ids).toHaveLength(20);
+  });
+
+  it("reads an index from the settings store instead of re-embedding it", async () => {
+    const list = [bookmark("0")];
+    const source = embeddingSource("openai", { apiKey: "k" });
+    localStorage.setItem(
+      INDEX_STORAGE_KEY,
+      JSON.stringify({
+        0: { hash: contentHash(embeddingText(list[0])), source, vector: axis(0) },
+      })
+    );
+    embedTexts.mockResolvedValue([axis(0)]);
+    setup();
+
+    let ids;
+    await act(async () => {
+      ids = await semantic.search("q", list);
+    });
+
+    // One request, for the query itself: the stored vector answered.
+    expect(embedTexts).toHaveBeenCalledTimes(1);
+    expect(embedTexts.mock.calls[0][2]).toEqual(["q"]);
+    expect(ids).toEqual(["0"]);
   });
 });
