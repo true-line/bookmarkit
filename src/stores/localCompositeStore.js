@@ -76,7 +76,7 @@ function mergeNodeWithMeta(node, meta) {
     // #409: the cloud-sync identity, minted by the write and read paths below
     // and kept forever — Chrome's own id changes from device to device.
     uuid: m.uuid ?? null,
-    createdAt: m.createdAt ?? node.createdAt ?? "",,
+    createdAt: m.createdAt ?? node.createdAt ?? "",
     updatedAt: m.updatedAt ?? node.updatedAt ?? "",
     // Prefer stored folderId label when present, else underlying node folder
     folderId: m.folderId ?? node.folderId ?? "",
@@ -217,7 +217,7 @@ export function createLocalCompositeStore(options = {}) {
       writeMeta(node.id, {
         // #409: an undo restore or an import may already carry the identity.
         uuid: isBookmarkUuid(bookmark.uuid) ? bookmark.uuid : mintBookmarkUuid(),
-        description: bookmark.description || "",,
+        description: bookmark.description || "",
         tags: bookmark.tags || [],
         rating: bookmark.rating || 0,
         faviconUrl: bookmark.faviconUrl || node.faviconUrl || "",
@@ -272,7 +272,7 @@ export function createLocalCompositeStore(options = {}) {
         validIds.add(node.id);
         writeMeta(node.id, {
           uuid: isBookmarkUuid(b.uuid) ? b.uuid : mintBookmarkUuid(),
-          description: b.description || "",,
+          description: b.description || "",
           tags: b.tags || [],
           rating: b.rating || 0,
           faviconUrl: b.faviconUrl || node.faviconUrl || "",
@@ -301,7 +301,7 @@ export function createLocalCompositeStore(options = {}) {
 
         writeMeta(node.id, {
           uuid: isBookmarkUuid(b.uuid) ? b.uuid : mintBookmarkUuid(),
-          description: b.description || "",,
+          description: b.description || "",
           tags: b.tags || [],
           rating: b.rating || 0,
           faviconUrl: b.faviconUrl || node.faviconUrl || "",
