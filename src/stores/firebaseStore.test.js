@@ -107,7 +107,9 @@ vi.mock("firebase/firestore", () => {
       const docs = sdk.docs
         .filter((d) => fields.every((field) => d.data[field] !== undefined))
         .map((d) => ({ id: d.id, data: () => ({ ...d.data }), ref: { id: d.id } }));
-      return Promise.resolve({ docs });
+      // A real QuerySnapshot is iterable through forEach — bulkReplace() walks
+      // it that way, so the double carries the same surface.
+      return Promise.resolve({ docs, forEach: (cb) => docs.forEach(cb) });
     },
     addDoc: (_ref, data) => {
       const id = `doc-${++sdk.seq}`;
@@ -461,6 +463,28 @@ describe("firebaseStore document identity (#407)", () => {
       url: "https://a.example",
       updatedAt: expect.any(String),
     });
+  });
+
+  it("writes no id field in bulk payloads, while bulkAdd still returns the generated ids", async () => {
+    const store = await initialized();
+
+    const added = await store.bulkAdd([
+      { id: null, title: "First", url: "https://first.example" },
+      { id: "stale", title: "Second", url: "https://second.example" },
+    ]);
+
+    // Import callers match what they added against what is stored (#358), so
+    // the returned ids must be the generated ones — but no payload carries an
+    // id field (#407).
+    expect(added.map((b) => b.id)).toEqual((await store.list()).map((b) => b.id));
+    expect(sdk.docs.every((d) => !("id" in d.data))).toBe(true);
+
+    await store.bulkReplace([{ id: "stale", title: "Replaced", url: "https://replaced.example" }]);
+
+    expect(sdk.docs.every((d) => !("id" in d.data))).toBe(true);
+    expect(await store.list()).toEqual([
+      expect.objectContaining({ title: "Replaced", url: "https://replaced.example" }),
+    ]);
   });
 });
 

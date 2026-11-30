@@ -381,9 +381,11 @@ export function createFirebaseStore({
       snap.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
       bookmarks.forEach((b, index) => {
         const dref = doc(collectionRef());
+        // #407: the replaced bookmarks carry their previous store's ids — not
+        // document data; the generated reference is the identity.
+        const { id: _replacedId, ...fields } = b;
         const data = {
-          ...b,
-          id: dref.id,
+          ...fields,
           position: typeof b.position === "number" ? b.position : index,
           createdAt: b.createdAt || new Date().toISOString(),
           updatedAt: b.updatedAt || new Date().toISOString(),
@@ -400,14 +402,17 @@ export function createFirebaseStore({
       const ops = [];
       bookmarks.forEach((b) => {
         const dref = doc(collectionRef());
+        // #407: identity is the reference; the imported object's own id (a
+        // null form id, another store's) is not document data. Callers still
+        // get the generated id back.
+        const { id: _importedId, ...fields } = b;
         const data = {
-          ...b,
-          id: dref.id,
+          ...fields,
           createdAt: b.createdAt || new Date().toISOString(),
           updatedAt: b.updatedAt || new Date().toISOString(),
         };
         ops.push((batch) => batch.set(dref, data));
-        added.push(data);
+        added.push({ ...data, id: dref.id });
       });
       await commitInChunks(ops);
       return added;
