@@ -143,4 +143,29 @@ describe("ChangeReviewModal accessibility sweep (#291)", () => {
       expect(document.activeElement).toBe(el);
     }
   });
+
+  it("renders title, rating, and clearing folderId to No folder diffs", () => {
+    render(
+      <ChangeReviewModal
+        rows={[
+          {
+            id: "1",
+            title: "Updated item",
+            fields: ["title", "rating", "folderId"],
+            before: { title: "Old title", rating: 2, folderId: "Work" },
+            after: { title: "New title", rating: 5, folderId: "" },
+          },
+        ]}
+        onApply={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/Title:/)).toBeInTheDocument();
+    expect(screen.getByText("Old title")).toBeInTheDocument();
+    expect(screen.getByText("New title")).toBeInTheDocument();
+    expect(screen.getByText(/Rating:/)).toBeInTheDocument();
+    expect(screen.getByText("5")).toBeInTheDocument();
+    expect(screen.getByText("no folder")).toBeInTheDocument();
+  });
 });

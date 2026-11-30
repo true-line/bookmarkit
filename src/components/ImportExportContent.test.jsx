@@ -457,4 +457,31 @@ describe("ImportExportContent narrow sheet (#293)", () => {
     // The app bar counts the library, not the staged import.
     expect(screen.getByText("0 bookmarks stored locally")).toBeInTheDocument();
   });
+
+  it("opens directly to confirmation when initialPendingImport is supplied (#396)", () => {
+    installViewport(true);
+    const entry = { title: "Staged", url: "https://staged.test/" };
+    render(
+      <ImportExportContent
+        bookmarks={[]}
+        onClose={() => {}}
+        onImportJson={() => {}}
+        onImportHtml={() => {}}
+        showMessage={() => {}}
+        initialPendingImport={{
+          type: "json",
+          data: [entry],
+          entries: [entry],
+          count: 1,
+          fileName: "agent-import.json",
+          replaceAll: true,
+          skipExisting: false,
+        }}
+      />
+    );
+
+    const confirmation = screen.getByText(/bookmarks? to your collection/);
+    expect(confirmation).toHaveTextContent("This will add 1 bookmark");
+    expect(screen.getByLabelText("Replace all existing bookmarks")).toBeChecked();
+  });
 });

@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { parseNetscapeHtml } from "../utils/netscapeBookmarks.js";
 import { readImportedBookmarks } from "../utils/importedBookmarks.js";
 import { parseMarkdownLinks } from "../utils/markdownBookmarks.js";
@@ -53,6 +53,12 @@ const TABS = [
   { value: "import-markdown", label: "importExport.importMarkdownTab" },
 ];
 
+const TAB_FOR_IMPORT_TYPE = {
+  json: "import-json",
+  html: "import-html",
+  markdown: "import-markdown",
+};
+
 const ImportExportContent = ({
   bookmarks,
   onClose,
@@ -60,9 +66,12 @@ const ImportExportContent = ({
   onImportHtml,
   showMessage,
   initialTab = "export",
+  initialPendingImport = null,
 }) => {
   const t = useMessages();
-  const [activeTab, setActiveTab] = useState(initialTab);
+  const [activeTab, setActiveTab] = useState(
+    () => TAB_FOR_IMPORT_TYPE[initialPendingImport?.type] || initialTab
+  );
   const [importJsonText, setImportJsonText] = useState("");
   const [importHtmlText, setImportHtmlText] = useState("");
   const [importMarkdownText, setImportMarkdownText] = useState("");
@@ -73,11 +82,19 @@ const ImportExportContent = ({
   // `data` is what the store handler receives (normalized entries, or the
   // HTML text it parses itself); `entries` are the usable entries behind the
   // count, so the confirmation can show what skip-existing leaves.
-  const [pendingImport, setPendingImport] = useState(null);
-  const [replaceAll, setReplaceAll] = useState(false);
+  const [pendingImport, setPendingImport] = useState(initialPendingImport);
+  const [replaceAll, setReplaceAll] = useState(Boolean(initialPendingImport?.replaceAll));
   // #287: the mockup's checkbox, checked — skipping URLs already in the
   // library is what the store edge has always done, so the default keeps it.
-  const [skipExisting, setSkipExisting] = useState(true);
+  const [skipExisting, setSkipExisting] = useState(initialPendingImport?.skipExisting !== false);
+
+  useEffect(() => {
+    if (!initialPendingImport) return;
+    setActiveTab(TAB_FOR_IMPORT_TYPE[initialPendingImport.type] || "import-json");
+    setPendingImport(initialPendingImport);
+    setReplaceAll(Boolean(initialPendingImport.replaceAll));
+    setSkipExisting(initialPendingImport.skipExisting !== false);
+  }, [initialPendingImport]);
 
   // Roving tabindex for the format tabs, the legacy Tabs' keyboard contract.
   const tabRefs = useRef([]);

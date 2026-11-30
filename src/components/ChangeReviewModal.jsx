@@ -27,8 +27,10 @@ import { statusReasonLabel } from "../utils/linkHealth.js";
 // Field names and link-check states resolved against the catalogue at render
 // time — one literal key per known value, never a built key string.
 const FIELD_LABEL_KEYS = {
+  title: "changeReview.fieldTitle",
   tags: "changeReview.fieldTags",
   folderId: "changeReview.fieldFolder",
+  rating: "changeReview.fieldRating",
   description: "changeReview.fieldDescription",
   url: "changeReview.fieldAddress",
   urlStatus: "changeReview.fieldLinkCheck",
@@ -78,18 +80,38 @@ const Replaced = ({ from, to, mono = false }) => {
   );
 };
 
-const FieldDiff = ({ field, before, after }) => {
-  const t = useMessages();
+function renderFieldDiff(field, before, after, t) {
   if (field === "tags") {
     const gained = (after.tags || []).filter(
       (tag) => !(before.tags || []).some((had) => had.toLowerCase() === tag.toLowerCase())
     );
     return <TagList tags={after.tags || []} added={gained} />;
   }
+  if (field === "title") {
+    return (
+      <Replaced from={before.title || t("common.none")} to={after.title || t("common.none")} />
+    );
+  }
+  if (field === "rating") {
+    return <Replaced from={String(before.rating ?? 0)} to={String(after.rating ?? 0)} />;
+  }
   if (field === "folderId") {
-    return <Replaced mono from={before.folderId || t("common.noFolder")} to={after.folderId} />;
+    return (
+      <Replaced
+        mono
+        from={before.folderId || t("common.noFolder")}
+        to={after.folderId || t("common.noFolder")}
+      />
+    );
   }
   if (field === "url") return <Replaced mono from={before.url} to={after.url} />;
+  return null;
+}
+
+const FieldDiff = ({ field, before, after }) => {
+  const t = useMessages();
+  const direct = renderFieldDiff(field, before, after, t);
+  if (direct) return direct;
   if (field === "unreachable")
     return <Replaced from={t("changeReview.setFlag")} to={t("changeReview.clearedFlag")} />;
   if (field === "urlStatus") {

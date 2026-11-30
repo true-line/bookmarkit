@@ -3,7 +3,10 @@
 // agent runner. Enforces surface visibility, write policies, schema validation,
 // and hard security denylists against secret/permission capabilities.
 
+import { BOOKMARKS_WRITE_TOOLS } from "./capabilities/bookmarksWrite.js";
 import { COLLECTION_READ_TOOLS } from "./capabilities/collectionRead.js";
+import { FOLDERS_MANAGE_TOOLS } from "./capabilities/foldersManage.js";
+import { IMPORT_EXPORT_TOOLS } from "./capabilities/importExport.js";
 import { UI_NAVIGATION_TOOLS } from "./capabilities/uiNavigation.js";
 import { VIEWS_MANAGE_TOOLS } from "./capabilities/viewsManage.js";
 import {
@@ -33,6 +36,25 @@ export const TOOLSET_METADATA = Object.freeze([
     id: "views.manage",
     label: "Saved Views",
     description: "List, apply, save, and delete named views.",
+    defaultEnabled: { builtin: true, webmcp: false },
+  },
+  {
+    id: "bookmarks.write",
+    label: "Bookmarks Write",
+    description:
+      "Propose or apply bookmark creates, updates, bulk edits, order persistence, deletion, and undo.",
+    defaultEnabled: { builtin: true, webmcp: false },
+  },
+  {
+    id: "folders.manage",
+    label: "Folders Manage",
+    description: "Move bookmarks between folders, rename folder subtrees, or dissolve folders.",
+    defaultEnabled: { builtin: true, webmcp: false },
+  },
+  {
+    id: "import_export",
+    label: "Import & Export",
+    description: "Export bounded collections and stage validated imports for user confirmation.",
     defaultEnabled: { builtin: true, webmcp: false },
   },
 ]);
@@ -213,6 +235,7 @@ export function createToolRegistry(initialDefinitions = []) {
       enabledToolsets = ["collection.read"],
       disabledTools = [],
       writePolicy = WRITE_POLICIES.READ_ONLY,
+      allowAutonomousDestructive = false,
     } = {}
   ) => {
     const def = getDefinition(name);
@@ -246,7 +269,11 @@ export function createToolRegistry(initialDefinitions = []) {
 
     const effectiveArgs = clampArgsForPolicy(def, validation.sanitized, writePolicy);
     try {
-      return await def.execute(effectiveArgs, controller, { surface, writePolicy });
+      return await def.execute(effectiveArgs, controller, {
+        surface,
+        writePolicy,
+        allowAutonomousDestructive,
+      });
     } catch (error) {
       return errorResult(
         ERROR_CODES.EXECUTION_ERROR,
@@ -270,6 +297,9 @@ export const BUILTIN_TOOL_DEFINITIONS = [
   ...COLLECTION_READ_TOOLS,
   ...UI_NAVIGATION_TOOLS,
   ...VIEWS_MANAGE_TOOLS,
+  ...BOOKMARKS_WRITE_TOOLS,
+  ...FOLDERS_MANAGE_TOOLS,
+  ...IMPORT_EXPORT_TOOLS,
 ];
 
 export const defaultRegistry = createToolRegistry(BUILTIN_TOOL_DEFINITIONS);

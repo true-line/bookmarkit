@@ -23,6 +23,7 @@ import { normalizeTag } from "./bookmarkFilters.js";
  * (#295), would be worse than no undo at all.
  */
 const FIELDS = [
+  "title",
   "tags",
   "folderId",
   "rating",
@@ -35,6 +36,7 @@ const FIELDS = [
 
 /** What "absent" looks like per field, for restoring one. */
 const EMPTY = Object.freeze({
+  title: "",
   tags: [],
   folderId: "",
   rating: 0,
