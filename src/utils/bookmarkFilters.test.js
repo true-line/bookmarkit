@@ -291,3 +291,48 @@ describe("applyAgentPlan with findNeverOpened (#50)", () => {
     expect(shown.map((b) => b.id)).toEqual(["2"]);
   });
 });
+
+describe("findIncludes and Phase 1 display actions", () => {
+  const sample = [
+    { id: "1", title: "Alpha", tags: ["foo", "bar"], folderId: "Work/ML" },
+    { id: "2", title: "Beta", tags: [], folderId: "" },
+    { id: "3", title: "Gamma", tags: ["React-Router"], folderId: "Work" },
+  ];
+
+  it("matches tags per element in findIncludes without matching across tag boundaries", () => {
+    expect(
+      applyAgentPlan(
+        [{ action: "findIncludes", parameters: { field: "tags", value: "o,b" } }],
+        sample
+      )
+    ).toEqual([]);
+    expect(
+      applyAgentPlan(
+        [{ action: "findIncludes", parameters: { field: "tags", value: "oo" } }],
+        sample
+      ).map((b) => b.id)
+    ).toEqual(["1"]);
+    expect(
+      applyAgentPlan(
+        [{ action: "findIncludes", parameters: { field: "tags", value: "router" } }],
+        sample
+      ).map((b) => b.id)
+    ).toEqual(["3"]);
+  });
+
+  it("supports findInFolder and findUntagged in applyAgentPlan", () => {
+    expect(
+      applyAgentPlan([{ action: "findInFolder", parameters: { folder: "Work" } }], sample).map(
+        (b) => b.id
+      )
+    ).toEqual(["1", "3"]);
+    expect(
+      applyAgentPlan([{ action: "findInFolder", parameters: { unfiled: true } }], sample).map(
+        (b) => b.id
+      )
+    ).toEqual(["2"]);
+    expect(
+      applyAgentPlan([{ action: "findUntagged", parameters: {} }], sample).map((b) => b.id)
+    ).toEqual(["2"]);
+  });
+});

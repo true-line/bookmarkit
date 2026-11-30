@@ -11,6 +11,8 @@
 // now requested against PLAN_JSON_SCHEMA (#224), so what arrives is JSON or an
 // error, and this module only judges the shape of what arrived.
 
+import { normalizeFolderPath } from "../utils/folderTree.js";
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 export const KNOWN_ACTIONS = [
@@ -25,6 +27,8 @@ export const KNOWN_ACTIONS = [
   "findIncludes",
   "findStartsWith",
   "findWithTags",
+  "findInFolder",
+  "findUntagged",
   "filterByRating",
   "findBrokenLinks",
   "findNeverOpened",
@@ -126,6 +130,15 @@ const ACTION_SCHEMAS = {
   findBrokenLinks: (_p) => ({ valid: true, sanitized: {}, errors: [] }),
   // #50: both take no parameters — one narrows the view, one opens the digest.
   findNeverOpened: (_p) => ({ valid: true, sanitized: {}, errors: [] }),
+  findUntagged: (_p) => ({ valid: true, sanitized: {}, errors: [] }),
+  findInFolder(p) {
+    const unfiled = p?.unfiled === true;
+    const folder = typeof p?.folder === "string" ? normalizeFolderPath(p.folder) : "";
+    if (!unfiled && !folder) {
+      return { valid: false, sanitized: {}, errors: ["findInFolder requires folder or unfiled"] };
+    }
+    return { valid: true, sanitized: unfiled ? { unfiled: true } : { folder }, errors: [] };
+  },
   weeklyDigest: (_p) => ({ valid: true, sanitized: {}, errors: [] }),
 
   // #44: which of tags, folder and description to propose. Anything else asked

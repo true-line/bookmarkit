@@ -1,19 +1,18 @@
-// #212: Whether BookmarkIt is offering its read-only tools to browser agents,
-// and the effect that offers them.
+// #212 + #395: Whether BookmarkIt is offering its tools to browser agents via
+// WebMCP (`document.modelContext`), and the effect that registers/unregisters them.
 //
-// Off by default, like every capability that widens who can read the
-// collection (#39 set the precedent for a privacy-shaped default). The toggle
-// persists through the same setting helpers the rest of the app uses, so it
-// lives in chrome.storage.local under the extension and localStorage on the
-// plain web build.
-//
-// Registration waits for a store that opened cleanly: tools that answer with a
-// half-loaded or unreadable list would be tools that lie. While loading, or
-// after a load error, the surface is simply absent.
+// Off by default, and limited to read-only `collection.read` until Options
+// configuration expands in Phase 4B (#400). Registration waits for a cleanly
+// opened store so tools never answer with a half-loaded or errored list.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readSetting, writeSetting } from "../utils/extensionStorage.js";
-import { isWebMcpSupported, registerWebMcpTools } from "../webmcp/registerWebMcpTools.js";
+import {
+  DEFAULT_WEBMCP_POLICY,
+  DEFAULT_WEBMCP_TOOLSETS,
+  isWebMcpSupported,
+  registerWebMcpTools,
+} from "../webmcp/registerWebMcpTools.js";
 
 export const WEBMCP_TOOLS_KEY = "bm_webmcp_tools_enabled";
 
@@ -24,19 +23,32 @@ const readEnabled = async () => {
 };
 
 /**
- * @param {{ bookmarks?: object[], isLoading?: boolean, loadError?: object|null }} state
- *   The store-facing slice of the host component. `bookmarks` is read at call
- *   time, not captured — a registration made for one list must answer for the
- *   next one too, without re-registering.
+ * @param {object} [state]
+ * @param {object} [state.controller] AppController instance.
+ * @param {object[]} [state.bookmarks] Fallback list when no controller is passed.
+ * @param {boolean} [state.isLoading]
+ * @param {object|null} [state.loadError]
+ * @param {string[]} [state.enabledToolsets]
+ * @param {string[]} [state.disabledTools]
+ * @param {string} [state.writePolicy]
  */
-export function useWebMcpTools({ bookmarks, isLoading, loadError } = {}) {
+export function useWebMcpTools({
+  controller,
+  bookmarks,
+  isLoading,
+  loadError,
+  enabledToolsets = DEFAULT_WEBMCP_TOOLSETS,
+  disabledTools = [],
+  writePolicy = DEFAULT_WEBMCP_POLICY,
+} = {}) {
   const [enabled, setEnabledState] = useState(false);
   const [available] = useState(() => isWebMcpSupported());
+  const [registeredTools, setRegisteredTools] = useState([]);
+
+  const controllerRef = useRef(controller);
+  controllerRef.current = controller;
   const listRef = useRef(bookmarks);
   listRef.current = bookmarks;
-  // Set the moment the user chooses. A storage read still in flight when they
-  // do must not land afterwards and flip their choice back — the read checks
-  // this at resolution time, which is the only point the race can happen.
   const touchedRef = useRef(false);
 
   useEffect(() => {
@@ -56,20 +68,70 @@ export function useWebMcpTools({ bookmarks, isLoading, loadError } = {}) {
     writeSetting(WEBMCP_TOOLS_KEY, next ? "true" : "false");
   }, []);
 
+  const enabledToolsetsKey = useMemo(() => JSON.stringify(enabledToolsets), [enabledToolsets]);
+  const disabledToolsKey = useMemo(() => JSON.stringify(disabledTools), [disabledTools]);
   const ready = Boolean(enabled && available && !isLoading && !loadError);
 
   useEffect(() => {
-    if (!ready || !isWebMcpSupported()) return undefined;
-    const controller = new AbortController();
+    if (!ready || !isWebMcpSupported()) {
+      setRegisteredTools([]);
+      return undefined;
+    }
+    const abortController = new AbortController();
+    const proxyController = {
+      getBookmarks: () =>
+        controllerRef.current ? controllerRef.current.getBookmarks() : (listRef.current ?? []),
+      getDisplayedBookmarks: () =>
+        controllerRef.current
+          ? controllerRef.current.getDisplayedBookmarks()
+          : (listRef.current ?? []),
+      getActiveStoreType: () => controllerRef.current?.getActiveStoreType?.() ?? "unknown",
+      getUiState: () => controllerRef.current?.getUiState?.() ?? {},
+      semanticSearch: (q, list) => controllerRef.current?.semanticSearch?.(q, list) ?? [],
+      setAgentPlan: (steps, opts) => controllerRef.current?.setAgentPlan?.(steps, opts),
+      setManualFilters: (next) => controllerRef.current?.setManualFilters?.(next),
+      clearFilters: (target) => controllerRef.current?.clearFilters?.(target),
+      navigate: (dest) => controllerRef.current?.navigate?.(dest),
+      setLayout: (patch) => controllerRef.current?.setLayout?.(patch),
+      setSelection: (ids) => controllerRef.current?.setSelection?.(ids),
+      openBookmark: (b) => controllerRef.current?.openBookmark?.(b),
+      openBookmarkEditor: (b) => controllerRef.current?.openBookmarkEditor?.(b),
+      savedViews: {
+        list: () => controllerRef.current?.savedViews?.list?.() ?? [],
+        getActiveId: () => controllerRef.current?.savedViews?.getActiveId?.() ?? null,
+        apply: (v) => controllerRef.current?.savedViews?.apply?.(v),
+        save: (n, opts) => controllerRef.current?.savedViews?.save?.(n, opts),
+        remove: (id) => controllerRef.current?.savedViews?.remove?.(id),
+      },
+    };
+
     registerWebMcpTools({
       modelContext: document.modelContext,
-      getList: () => listRef.current ?? [],
-      signal: controller.signal,
-    }).catch((error) => {
-      console.warn("WebMCP tool registration failed:", error);
-    });
-    return () => controller.abort();
-  }, [ready]);
+      controller: proxyController,
+      enabledToolsets: JSON.parse(enabledToolsetsKey),
+      disabledTools: JSON.parse(disabledToolsKey),
+      writePolicy,
+      signal: abortController.signal,
+    })
+      .then((names) => {
+        if (!abortController.signal.aborted) setRegisteredTools(names);
+      })
+      .catch((error) => {
+        console.warn("WebMCP tool registration failed:", error);
+        const wasAborted = abortController.signal.aborted;
+        abortController.abort();
+        if (!wasAborted) setRegisteredTools([]);
+      });
 
-  return { webMcpEnabled: enabled, setWebMcpEnabled: setEnabled, webMcpAvailable: available };
+    return () => {
+      abortController.abort();
+    };
+  }, [ready, enabledToolsetsKey, disabledToolsKey, writePolicy]);
+
+  return {
+    webMcpEnabled: enabled,
+    setWebMcpEnabled: setEnabled,
+    webMcpAvailable: available,
+    registeredTools,
+  };
 }

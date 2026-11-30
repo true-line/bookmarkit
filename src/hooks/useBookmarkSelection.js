@@ -181,12 +181,19 @@ export function useBookmarkSelection(onOpen, onEdit, selectMode = false) {
     return multiSelectedIds.length ? [...multiSelectedIds] : [];
   }, [selectedId, multiSelectedIds]);
 
+  const setSelection = useCallback((ids = []) => {
+    setSelectedId(null);
+    setMultiSelectedIds(Array.isArray(ids) ? [...new Set(ids)] : []);
+    openedIdRef.current = null;
+  }, []);
+
   return {
     selectedId,
     multiSelectedIds,
     selectedIds,
     /** #22: the visible (filtered) bookmarks, not everything in the store. */
     selectAll: setMultiSelectedIds,
+    setSelection,
     clear,
     onBookmarkClick,
     onBookmarkDoubleClick,

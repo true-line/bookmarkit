@@ -38,5 +38,10 @@ export function useSidebarCollapsed() {
       return next;
     });
   }, []);
-  return [collapsed, toggle];
+  const setSidebarCollapsed = useCallback((value) => {
+    const next = Boolean(value);
+    setCollapsed(next);
+    setSidebarCollapsedPref(next);
+  }, []);
+  return [collapsed, toggle, setSidebarCollapsed];
 }

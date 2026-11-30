@@ -46,6 +46,7 @@ import { useArchiveRecovery } from "../hooks/useArchiveRecovery.js";
 import { useDigest } from "../hooks/useDigest.js";
 import { useSemanticSearch } from "../hooks/useSemanticSearch.js";
 import { useLLMSettings } from "../hooks/useLLMSettings.js";
+import { useAppController } from "../hooks/useAppController.js";
 import { useWebMcpTools } from "../hooks/useWebMcpTools.js";
 import { useTheme } from "../hooks/useTheme.js";
 import { useDebounce } from "../hooks/useDebounce.js";
@@ -188,17 +189,6 @@ const BookmarkApp = () => {
     unlock,
   } = useLLMSettings(showCustomMessage);
 
-  // ─── WebMCP agent tools (#212) ──────────────────────────────────────────────
-  // A read-only projection of this same list, offered to browser agents while
-  // this tab is open. Registered only once the store opened cleanly, and only
-  // after the user opts in — an agent asking is one thing; who may ask is the
-  // user's call.
-  const { webMcpEnabled, setWebMcpEnabled, webMcpAvailable } = useWebMcpTools({
-    bookmarks,
-    isLoading,
-    loadError,
-  });
-
   // ─── UI state ───────────────────────────────────────────────────────────────
   // #39: Off by default — fetching favicons from a third party would report the
   // user's hostnames on every render.
@@ -237,7 +227,7 @@ const BookmarkApp = () => {
   // offer — every view renders one column there — so it leaves the strip.
   const isNarrowViewport = useNarrowViewport();
   // #346: the rail's fold, persisted — the drawer never reads it.
-  const [sidebarCollapsed, toggleSidebarCollapsed] = useSidebarCollapsed();
+  const [sidebarCollapsed, toggleSidebarCollapsed, setSidebarCollapsed] = useSidebarCollapsed();
   const [isNavDrawerOpen, setIsNavDrawerOpen] = useState(false);
   // Crossing into the rail's viewport takes the drawer away, and its state must
   // not outlive it: the page would stay inert with no dialog on screen. The
@@ -315,6 +305,7 @@ const BookmarkApp = () => {
     multiSelectedIds: multiSelectedBookmarkIds,
     selectedIds,
     selectAll,
+    setSelection,
     clear: clearSelectedBookmarks,
     onBookmarkClick: handleBookmarkClick,
     onBookmarkDoubleClick: handleBookmarkDoubleClick,
@@ -1018,6 +1009,71 @@ const BookmarkApp = () => {
     setManualFilters(EMPTY_FILTERS);
     resetSearch();
   }, [resetSearch]);
+
+  // ─── AppController + WebMCP agent tools (#212, #395) ────────────────────────
+  const appController = useAppController({
+    bookmarks,
+    displayedBookmarks,
+    activeStore,
+    currentView,
+    activeViewId,
+    manualFilters,
+    lastAction,
+    selectedIds,
+    viewMode,
+    sidebarCollapsed,
+    isHeaderVisible,
+    isOptionsOpen,
+    isHelpModalOpen,
+    isImportExportModalOpen,
+    isModalOpen,
+    isDeleteConfirmModalOpen,
+    isMessageModalOpen,
+    wizardOpen,
+    review,
+    duplicateReview,
+    isAgentBarOpen,
+    navDrawerOpen,
+    bulkEditorOpen,
+    digest,
+    linkHealthOpen,
+    getUndoState: undo.getState,
+    sweepRunning: sweep.running,
+    organizerRunning: organizer.running,
+    archiveRunning: archive.running,
+    semanticIndexing: semantic.indexing,
+    digestRunning: digestEngine.running,
+    semanticSearch: semantic.search,
+    setLastAction,
+    setManualFilters,
+    clearManualFilters,
+    resetSearch,
+    clearAllFilters,
+    applySmartView,
+    openOptions: () => setIsOptionsOpen(true),
+    openHelp: () => setIsHelpModalOpen(true),
+    openImportExport: handleImportExportOpen,
+    openStorageWizard: () => setWizardOpen(true),
+    setViewMode: (mode) => {
+      setListViewMode(mode);
+      setViewMode(mode);
+    },
+    setSidebarCollapsed,
+    setHeaderVisible: setIsHeaderVisible,
+    setSelection,
+    openBookmark,
+    openBookmarkEditor: handleEditBookmark,
+    views,
+    applyView,
+    saveView,
+    forgetView,
+  });
+
+  const { webMcpEnabled, setWebMcpEnabled, webMcpAvailable } = useWebMcpTools({
+    controller: appController,
+    isLoading,
+    loadError,
+  });
 
   // ─── Keyboard shortcuts ──────────────────────────────────────────────────────
   // Escape drops the selection, the select mode it was made in, and anything

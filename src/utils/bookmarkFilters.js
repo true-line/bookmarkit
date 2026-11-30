@@ -2,6 +2,7 @@
 // No React or DOM dependencies — independently testable.
 // PERF-08: Defined outside the component so references are stable across renders.
 
+import { UNFILED, findInFolder as filterInFolder } from "./folderTree.js";
 import { findBrokenLinks } from "./linkHealth.js";
 import { findNeverOpened } from "./openHistory.js";
 import { mergeSemanticMatches } from "./semanticSearch.js";
@@ -41,7 +42,13 @@ export const findWithTags = (includeTags = [], excludeTags = [], list) => {
 
 export const findIncludes = (field, value, list) => {
   const lowerValue = (value || "").toLowerCase();
-  return list.filter((b) => ((b[field] || "") + "").toLowerCase().includes(lowerValue));
+  return list.filter((b) => {
+    if (field === "tags") {
+      const tags = Array.isArray(b.tags) ? b.tags : [];
+      return tags.some((t) => (t || "").toString().toLowerCase().includes(lowerValue));
+    }
+    return ((b[field] ?? "") + "").toLowerCase().includes(lowerValue);
+  });
 };
 
 export const findStartsWith = (field, value, list) => {
@@ -76,9 +83,10 @@ export const filterByRating = (params = {}, list) => {
 
 export const sortBookmarks = (sortBy, order, list) => {
   const ord = (order || "asc").toLowerCase();
+  const key = sortBy === "folder" ? "folderId" : sortBy;
   return [...list].sort((a, b) => {
-    let valA = a[sortBy];
-    let valB = b[sortBy];
+    let valA = a[key];
+    let valB = b[key];
     if (valA === undefined || valA === null) valA = "";
     if (valB === undefined || valB === null) valB = "";
     if (typeof valA === "number" && typeof valB === "number") {
@@ -189,6 +197,15 @@ export const widenPlanSearch = (plan, searchTerm, ids) => {
   return widened;
 };
 
+export const findUntagged = (list = []) =>
+  list.filter((b) => !(Array.isArray(b?.tags) ? b.tags : []).length);
+
+const applyFolderStep = (parameters, list) => {
+  if (parameters.unfiled === true) return filterInFolder(UNFILED, list);
+  if (parameters.folder) return filterInFolder(parameters.folder, list);
+  return list;
+};
+
 /**
  * The actions that shape what the list shows. Everything else a plan can contain
  * — importing, exporting, de-duplicating, persisting an order — is a side effect
@@ -204,6 +221,8 @@ export const DISPLAY_ACTIONS = new Set([
   "findIncludes",
   "findStartsWith",
   "findWithTags",
+  "findInFolder",
+  "findUntagged",
   "filterByRating",
   "findBrokenLinks",
   "findNeverOpened",
@@ -260,6 +279,12 @@ export const applyAgentPlan = (plan, list) => {
           parameters.excludeTags || [],
           currentResults
         );
+        break;
+      case "findInFolder":
+        currentResults = applyFolderStep(parameters, currentResults);
+        break;
+      case "findUntagged":
+        currentResults = findUntagged(currentResults);
         break;
       case "findBrokenLinks":
         currentResults = findBrokenLinks(currentResults);
