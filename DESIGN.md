@@ -852,6 +852,13 @@ every backend listener `init()` registered, because a store instance is created
 per mount rather than shared. New UI paths should depend on that behavior
 through `useBookmarkStore`, not detect or call a backend directly.
 
+A bookmark's id is the store's own identity and never document data (#407): in
+Firebase mode the Firestore document id is the bookmark's id — a read lets it
+win over any stored field, and no write puts an `id` field into a document.
+The create forms hand the store objects carrying a transient `id: null`; the
+store once wrote that through and let it answer on every read, stranding
+deletes and routing every edit to create.
+
 Runtime store selection (#360): the choice lives in `bm_store` (via
 `utils/extensionStorage.js`, local area only — the web app config travels with
 it, never a credential), and `useBookmarkStore` reads it before the factory. A

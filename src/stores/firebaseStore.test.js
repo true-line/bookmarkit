@@ -107,7 +107,9 @@ vi.mock("firebase/firestore", () => {
       const docs = sdk.docs
         .filter((d) => fields.every((field) => d.data[field] !== undefined))
         .map((d) => ({ id: d.id, data: () => ({ ...d.data }), ref: { id: d.id } }));
-      return Promise.resolve({ docs });
+      // A real QuerySnapshot is iterable through forEach — bulkReplace() walks
+      // it that way, so the double carries the same surface.
+      return Promise.resolve({ docs, forEach: (cb) => docs.forEach(cb) });
     },
     addDoc: (_ref, data) => {
       const id = `doc-${++sdk.seq}`;
@@ -391,6 +393,98 @@ describe("firebaseStore keeps written bookmarks (#358)", () => {
     const listed = await store.list();
     expect(listed.map((b) => b.id)).toEqual(["hidden", "visible"]);
     expect(listed.map((b) => b.position)).toEqual([0, 1]);
+  });
+});
+
+// #407: the document id is a bookmark's identity. The create forms hand the
+// store objects carrying a transient `id: null`, and the store used to write
+// that into the document and then let it answer on every read — so edits
+// routed to create and deletes held null.
+describe("firebaseStore document identity (#407)", () => {
+  beforeEach(() => {
+    sdk.auth.length = 0;
+    sdk.snapshots.length = 0;
+    sdk.paths.length = 0;
+    sdk.docs.length = 0;
+    sdk.writes = 0;
+    sdk.seq = 0;
+    sdk.sentLinks.length = 0;
+    sdk.completedLinks.length = 0;
+    sdk.signIn = () => Promise.resolve();
+    sdk.completeLink = () => Promise.resolve();
+    sdk.sendLink = () => Promise.resolve();
+    localStorage.clear();
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("never stores the create form's transient id as document data", async () => {
+    const store = await initialized();
+
+    const created = await store.create({
+      id: null,
+      title: "Form",
+      url: "https://form.example",
+    });
+
+    expect(sdk.docs[0].data).not.toHaveProperty("id");
+    const listed = await store.list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0].id).toBe(created.id);
+  });
+
+  it("lets the document id win over a stale stored id, so delete reaches the document", async () => {
+    const store = await initialized();
+    const emissions = [];
+    store.subscribe((all) => emissions.push(all));
+
+    // A document as an older create() wrote it: `id: null` inside the data.
+    sdk.docs.push({
+      id: "doc-1",
+      data: { id: null, title: "Legacy", url: "https://legacy.example" },
+    });
+    sdk.fireSnapshot();
+
+    expect(emissions.at(-1)).toEqual([expect.objectContaining({ id: "doc-1", title: "Legacy" })]);
+
+    await store.remove("doc-1");
+
+    expect(await store.list()).toEqual([]);
+    expect(emissions.at(-1)).toEqual([]);
+  });
+
+  it("does not write a patch's id field into the document", async () => {
+    const store = await initialized();
+    sdk.docs.push({ id: "a", data: { title: "A", url: "https://a.example" } });
+
+    await store.update("a", { id: "a", title: "Renamed" });
+
+    expect(sdk.docs[0].data).toEqual({
+      title: "Renamed",
+      url: "https://a.example",
+      updatedAt: expect.any(String),
+    });
+  });
+
+  it("writes no id field in bulk payloads, while bulkAdd still returns the generated ids", async () => {
+    const store = await initialized();
+
+    const added = await store.bulkAdd([
+      { id: null, title: "First", url: "https://first.example" },
+      { id: "stale", title: "Second", url: "https://second.example" },
+    ]);
+
+    // Import callers match what they added against what is stored (#358), so
+    // the returned ids must be the generated ones — but no payload carries an
+    // id field (#407).
+    expect(added.map((b) => b.id)).toEqual((await store.list()).map((b) => b.id));
+    expect(sdk.docs.every((d) => !("id" in d.data))).toBe(true);
+
+    await store.bulkReplace([{ id: "stale", title: "Replaced", url: "https://replaced.example" }]);
+
+    expect(sdk.docs.every((d) => !("id" in d.data))).toBe(true);
+    expect(await store.list()).toEqual([
+      expect.objectContaining({ title: "Replaced", url: "https://replaced.example" }),
+    ]);
   });
 });
 
