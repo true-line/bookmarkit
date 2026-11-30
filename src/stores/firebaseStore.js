@@ -366,6 +366,19 @@ export function createFirebaseStore({
       );
       await commitInChunks(ops);
     },
+    // #409 phase 2: the sync engine's write. A full document keyed by uuid,
+    // holding exactly the fields the local truth carries. Unlike update(),
+    // nothing is stamped and no field lingers from an earlier version — the
+    // timestamps ride with the item (the cloud mirrors when a change HAPPENED,
+    // not when it was uploaded, and last-write-wins compares those).
+    async putMany(items = []) {
+      if (!items || items.length === 0) return;
+      const ops = items.map((item) => {
+        const { id: _deviceId, ...data } = item;
+        return (batch) => batch.set(doc(collectionRef(), data.uuid), data);
+      });
+      await commitInChunks(ops);
+    },
     async remove(id) {
       const ref = doc(collectionRef(), id);
       await deleteDoc(ref);

@@ -134,4 +134,37 @@ describe("per-bookmark uuid (#409)", () => {
       true
     );
   });
+
+  // #409 phase 2: the sync engine's applies carry the moment the change
+  // happened; restamping would corrupt last-write-wins at the next reconcile.
+  it("honors an explicit updatedAt in a patch instead of restamping", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const created = await store.create({ title: "Stamped", url: "https://stamped.example" });
+
+    await store.update(created.id, {
+      title: "Applied",
+      updatedAt: "2026-06-01T00:00:00.000Z",
+    });
+
+    expect((await store.list()).find((b) => b.id === created.id).updatedAt).toBe(
+      "2026-06-01T00:00:00.000Z"
+    );
+  });
+
+  it("keeps the failure reason of a bookmark adopted from the cloud", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+
+    const created = await store.create({
+      title: "Dead",
+      url: "https://dead.example/",
+      urlStatus: "invalid",
+      urlStatusReason: "http:404",
+    });
+
+    const listed = (await store.list()).find((b) => b.id === created.id);
+    expect(listed.urlStatus).toBe("invalid");
+    expect(listed.urlStatusReason).toBe("http:404");
+  });
 });
