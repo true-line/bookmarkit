@@ -701,11 +701,13 @@ describe("BookmarkApp's agent bar (#340)", () => {
 
     fireEvent.keyDown(input, { key: "Escape" });
     // Scoped: the filter strip's region is role="search" too — only the
-    // command bar's is the overlay's.
-    await waitFor(() =>
-      expect(screen.queryByRole("search", { name: "AI Agent command bar" })).toBeNull()
-    );
-    expect(trigger).toHaveFocus();
+    // command bar's is the overlay's. Focus restoration runs in useFocusTrap's
+    // passive unmount cleanup, so assert it inside waitFor rather than racing
+    // the MutationObserver microtask after the 150ms exit timer.
+    await waitFor(() => {
+      expect(screen.queryByRole("search", { name: "AI Agent command bar" })).toBeNull();
+      expect(trigger).toHaveFocus();
+    });
   });
 
   it("owns the keyboard while open, and 'options' still opens Options", async () => {
