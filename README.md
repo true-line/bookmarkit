@@ -684,8 +684,9 @@ does, and the mobile mockup's full-page sheet below that:
 - Each unreachable link is a row: its failure named in words on a chip —
   "HTTP 404", "DNS Unreachable", "Timeout", what the check actually learned —
   the dead address struck through, and the archive's proposed snapshot beside
-  it. A link the archive could not help keeps its row with "No archived copy
-  found" and a checkbox there is nothing to apply.
+  it. Until the archive has been asked about that link, the box reads "Not
+  looked up yet"; a link the archive could not help keeps its row with "No
+  archived copy found" and a checkbox there is nothing to apply.
 - Every card can also act on its own: **Edit URL** opens the ordinary edit
   form for that link, and **Wayback** asks the archive about just that row —
   on the same paced, capped run as the batch lookup, contacting `archive.org`

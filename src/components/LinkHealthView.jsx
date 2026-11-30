@@ -175,6 +175,10 @@ const LinkHealthView = ({
   // this session has already asked the archive about, misses included — a
   // dead link without a snapshot is not by itself a link worth re-asking.
   needsLookup = false,
+  // #366: that same asked set, by bookmark id, so a row's empty proposal box
+  // can tell "not looked up yet" from a real answered miss. Hits and misses
+  // alike are asked; a row with a staged snapshot simply never reads either.
+  askedIds = new Set(),
   sweepRunning = false,
   sweepChecked = 0,
   sweepTotal = 0,
@@ -244,6 +248,7 @@ const LinkHealthView = ({
     key: bookmark.id,
     bookmark,
     snapshot: snapshots[index],
+    asked: askedIds.has(bookmark.id),
     selected: Boolean(proposalUrls[bookmark.id]) && !rejectedIds.has(bookmark.id),
     disabled: !proposalUrls[bookmark.id] || applying,
     onToggle: () => onToggleRejected(bookmark.id),

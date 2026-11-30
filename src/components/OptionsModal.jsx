@@ -131,8 +131,10 @@ function ApiKeyField({ label, id, hint, hasApiKey, onClear, ...props }) {
 // models, else a mono id input. The #224 contract is unchanged: no placeholder
 // names and no phantom selection — an unset model renders as an explicit
 // empty choice, and a stored model that has since disappeared stays
-// selectable, because it is still the user's choice.
-function ModelField({ id, value, onChange, models, error, loading, onRefresh }) {
+// selectable, because it is still the user's choice. The hint under the input
+// has two readings (#366): the failure sentence only once an ask concluded for
+// the staged options and came back empty, the idle instruction before that.
+function ModelField({ id, value, onChange, models, error, loading, asked, onRefresh }) {
   const t = useMessages();
   const listed = models && models.length > 0;
   const choices =
@@ -188,7 +190,7 @@ function ModelField({ id, value, onChange, models, error, loading, onRefresh }) 
       ) : (
         !listed && (
           <p className="ui-field-hint" id={`${id}-hint`}>
-            {t("options.noModelsHint")}
+            {asked ? t("options.noModelsHint") : t("options.modelsIdleHint")}
           </p>
         )
       )}
@@ -422,6 +424,12 @@ const OptionsModal = ({
   const providerActive = configComplete && probeConcluded && probeState === "ok";
   const providerUnavailable = configComplete && probeConcluded && probeState === "failed";
   const providerChecking = configComplete && !providerActive && !providerUnavailable;
+  // #366: the picker's two hint readings ride the same probe identity the
+  // pill's do — "the endpoint returned no models" is earned only by an ask
+  // that concluded for exactly the staged options and came back empty. Before
+  // any ask (a hosted provider without a key, or a key since cleared) and
+  // while one is in flight, the hint is the idle instruction instead.
+  const modelsAsked = probeConcluded && probeState === "ok";
   const activeLabel = encryption.locked
     ? t("options.lockedProvider")
     : providerActive
@@ -662,6 +670,7 @@ const OptionsModal = ({
               models={models}
               error={modelsError}
               loading={isLoadingModels}
+              asked={modelsAsked}
               onRefresh={() => fetchModels(true)}
             />
             {(draft.provider === LLM_PROVIDERS.OPENAI || draft.provider === LLM_PROVIDERS.GROK) && (
@@ -695,6 +704,7 @@ const OptionsModal = ({
               models={models}
               error={modelsError}
               loading={isLoadingModels}
+              asked={modelsAsked}
               onRefresh={() => fetchModels(true)}
             />
             <div className="ui-field">

@@ -208,7 +208,7 @@ describe("LinkHealthView's proposal rows (#295)", () => {
   });
 
   it("keeps a link without a snapshot on screen, with nothing to apply", () => {
-    setup({ proposalUrls: {} });
+    setup({ proposalUrls: {}, askedIds: new Set(["1", "2"]) });
 
     // Both rows report the miss; neither checkbox can stage anything.
     expect(screen.getAllByText("No archived copy found")).toHaveLength(2);
@@ -250,6 +250,32 @@ describe("LinkHealthView's proposal rows (#295)", () => {
 
     expect(screen.getByRole("checkbox", { name: "Structured Outputs" })).not.toBeChecked();
     expect(screen.getByRole("button", { name: "Apply Selected (0)" })).toBeDisabled();
+  });
+});
+
+// #366: an empty proposal box has two readings — the archive was asked and
+// had nothing, and nobody has asked yet. The row must not claim a miss the
+// archive never gave, so the two are told apart by the app's asked set.
+describe("LinkHealthView's idle proposal boxes (#366)", () => {
+  it("reads a row nothing has asked about as not looked up, not missed", () => {
+    setup({ proposalUrls: {} });
+
+    expect(screen.getAllByText("Not looked up yet")).toHaveLength(2);
+    expect(screen.queryByText("No archived copy found")).toBeNull();
+  });
+
+  it("keeps the miss for a row the session asked and the archive answered empty", () => {
+    setup({ proposalUrls: {}, askedIds: new Set(["1", "2"]) });
+
+    expect(screen.getAllByText("No archived copy found")).toHaveLength(2);
+    expect(screen.queryByText("Not looked up yet")).toBeNull();
+  });
+
+  it("tells the two apart in one view: asked-and-missed beside never-asked", () => {
+    setup({ proposalUrls: {}, askedIds: new Set(["1"]) });
+
+    expect(screen.getByText("No archived copy found")).toBeInTheDocument();
+    expect(screen.getByText("Not looked up yet")).toBeInTheDocument();
   });
 });
 

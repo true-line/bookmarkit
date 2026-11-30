@@ -164,6 +164,9 @@ export const surfaceMessages = {
     lastScanJustNow: "Last scan just now",
     noBroken: "Nothing unreachable — every link the sweep could reach answered.",
     noSnapshot: "No archived copy found",
+    // #366: the box's idle reading — nothing has asked the archive about this
+    // link yet. `noSnapshot` stays for a real answered miss.
+    notLookedUp: "Not looked up yet",
     originalLabel: "Original URL",
     proposalNote: "Recovery proposes snapshot URLs without overwriting automatically.",
     reasonDns: "DNS Unreachable",
@@ -304,6 +307,10 @@ export const surfaceMessages = {
     lockedProvider: "Provider locked — unlock to use",
     modelIdPlaceholder: "Type a model id, or load the list",
     modelLabel: "Model",
+    // #366: the picker's idle hint — no ask has gone out yet (a hosted
+    // provider without a key), so no failure is claimed. `noModelsHint`
+    // stays for a real answered miss.
+    modelsIdleHint: "Enter your API key, then Refresh — or type the model id.",
     noActiveProvider: "No active provider",
     noModelsHint:
       "The endpoint returned no models. Enter the key above (or start the local server), then Refresh — or type the model id.",

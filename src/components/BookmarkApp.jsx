@@ -1713,6 +1713,7 @@ const BookmarkApp = () => {
                 broken={recoverableBroken}
                 proposalUrls={proposalUrls}
                 needsLookup={lookupOwed}
+                askedIds={askedArchive}
                 sweepRunning={sweep.running}
                 sweepChecked={sweep.checked}
                 sweepTotal={sweep.total}
@@ -1968,6 +1969,7 @@ const BookmarkApp = () => {
             broken={recoverableBroken}
             proposalUrls={proposalUrls}
             needsLookup={lookupOwed}
+            askedIds={askedArchive}
             sweepRunning={sweep.running}
             sweepChecked={sweep.checked}
             sweepTotal={sweep.total}
