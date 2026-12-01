@@ -3,7 +3,7 @@
 // Inversion), never with React setters or store backends directly.
 
 import { useMemo, useRef } from "react";
-import { mergeAgentPlan } from "../utils/bookmarkFilters.js";
+import { mergeAgentPlan, widenPlanSearch } from "../utils/bookmarkFilters.js";
 import {
   dissolveFolderPatches,
   moveToFolderPatches,
@@ -122,6 +122,14 @@ function buildUiMethods(latest) {
       s.lastAction = committed;
       s.setLastAction?.(committed);
       return nextPlan;
+    },
+
+    widenAgentSearch: (searchTerm, ids) => {
+      latest.current.setLastAction?.((plan) => {
+        const next = widenPlanSearch(plan, searchTerm, ids);
+        latest.current.lastAction = next;
+        return next;
+      });
     },
 
     setManualFilters: (nextFilters) => {

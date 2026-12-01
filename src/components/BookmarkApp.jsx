@@ -1,6 +1,6 @@
 // ARCH-06: Slimmed BookmarkApp — orchestration only. Logic delegated to hooks/utils.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { applyAgentPlan, sortStepsByPriority, widenPlanSearch } from "../utils/bookmarkFilters.js";
+import { applyAgentPlan } from "../utils/bookmarkFilters.js";
 import {
   EMPTY_FILTERS,
   applyManualFilters,
@@ -37,7 +37,12 @@ import { remoteFaviconsEnabled, setRemoteFaviconsEnabled } from "../utils/favico
 import { effectsEnabled, setEffectsEnabled } from "../utils/effects.js";
 import { listViewMode, setListViewMode } from "../utils/listView.js";
 import { readImportedBookmarks } from "../utils/importedBookmarks.js";
-import { useAgentEngine } from "../hooks/useAgentEngine.js";
+import { useAgentConfig } from "../hooks/useAgentConfig.js";
+import {
+  canRunWhileLocked,
+  resolveEffectiveAgentLlm,
+  useAgentEngine,
+} from "../hooks/useAgentEngine.js";
 import { useBookmarkSelection, keepsSelectionProps } from "../hooks/useBookmarkSelection.js";
 import { useBookmarkStore } from "../hooks/useBookmarkStore.js";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts.js";
@@ -94,9 +99,6 @@ import AgentSpotlightBar from "./AgentSpotlightBar.jsx";
 // compositions live in index.css.
 import { Button, IconButton } from "../design-system/index.js";
 import { CopiesIcon, HealthIcon, SettingsIcon, SwapIcon } from "./icons.jsx";
-
-// Plan steps that write a new order to the store, rather than sorting the view.
-const REORDER_ACTIONS = ["reorder", "reorderAscending", "reorderDescending", "persistSortedOrder"];
 
 // The import result as complete message templates; `t` comes from the component
 // (the translator is plain function, so helpers outside the tree can use it).
@@ -1153,10 +1155,15 @@ const BookmarkApp = () => {
     forgetView,
   });
 
+  const agentConfig = useAgentConfig();
+
   const { webMcpEnabled, setWebMcpEnabled, webMcpAvailable, registeredTools } = useWebMcpTools({
     controller: appController,
     isLoading,
     loadError,
+    enabledToolsets: agentConfig.webMcpToolsets,
+    disabledTools: agentConfig.webMcpDisabledTools,
+    writePolicy: agentConfig.webMcpWritePolicy,
   });
   webMcpStateRef.current = {
     available: webMcpAvailable,
@@ -1275,116 +1282,25 @@ const BookmarkApp = () => {
     { enabled: !isDialogOpen, allowWhileTyping: ["Mod+k"] }
   );
 
-  // ─── Persisted reorder (UX-05: with undo) ───────────────────────────────────
-  const persistReorder = useCallback(
-    async (order = "asc", sortByOverride) => {
-      if (!storeRef.current) return;
-      const plan = Array.isArray(lastAction) ? lastAction : lastAction ? [lastAction] : [];
-      let sortBy = "title";
-      if (sortByOverride) sortBy = sortByOverride;
-      else {
-        const sortStep = plan.find((s) => s.action === "sortBookmarks");
-        if (sortStep?.parameters?.sortBy) sortBy = sortStep.parameters.sortBy;
-      }
-      try {
-        await persistSortedOrder({ sortBy, order });
-        showCustomMessage(
-          t(order === "asc" ? "app.reorderedAsc" : "app.reorderedDesc", { field: sortBy }),
-          "success"
-        );
-        if (plan.length > 0) {
-          // The order now lives in the store, so the steps that asked for it have
-          // been honoured and would otherwise re-sort the view forever.
-          const withoutSort = plan.filter(
-            (s) => !["sortBookmarks", ...REORDER_ACTIONS].includes(s.action)
-          );
-          setLastAction(withoutSort.length > 0 ? withoutSort : null);
-        }
-      } catch (e) {
-        console.error("Persist reorder failed", e);
-        showCustomMessage(t("app.persistFailed"), "error");
-      }
-    },
-    [lastAction, persistSortedOrder, storeRef, t]
+  // The natural-language box fronts the active agent's provider, so it is
+  // enabled only when that provider can actually be asked something (#86). A
+  // locked key keeps the box open: submitting a query reaches the unlock prompt.
+  const { effectiveProvider: effectiveAgentProvider, effectiveOptions: effectiveAgentOptions } =
+    resolveEffectiveAgentLlm({
+      agentProfile: agentConfig.activeAgent,
+      provider: runtimeProvider,
+      providerOptions,
+      allProviderOptions: providerOptionsMap,
+    });
+  const isAgentConfigured = isSearchEnabled(
+    effectiveAgentProvider,
+    effectiveAgentOptions,
+    encryption.locked &&
+      !canRunWhileLocked({
+        effectiveProvider: effectiveAgentProvider,
+        effectiveOptions: effectiveAgentOptions,
+      })
   );
-
-  const handlePersistReorderFromAgent = useCallback(
-    async (step) => {
-      const action = (step?.action || "").toLowerCase();
-      const order = step?.parameters?.order || (action.includes("descending") ? "desc" : "asc");
-      let sortBy = step?.parameters?.sortBy || "title";
-      if (!step?.parameters?.sortBy) {
-        const plan = Array.isArray(lastAction) ? lastAction : lastAction ? [lastAction] : [];
-        const sortStep = plan.find((s) => s.action === "sortBookmarks");
-        if (sortStep?.parameters?.sortBy) sortBy = sortStep.parameters.sortBy;
-      }
-      await persistReorder(order, sortBy);
-    },
-    [lastAction, persistReorder]
-  );
-
-  // ─── Agent plan side effects ─────────────────────────────────────────────────
-  // What a plan *does* to the app, as opposed to how it was obtained. #21: in the
-  // priority order the model assigned, and awaited, so a step that writes finishes
-  // before the next one starts.
-  // #46: A search reaches the vector index too, and the answer replaces the step
-  // that asked — `semanticMatches` carries the query with it, because widening has
-  // to see what substring matching filtered out. With no index and no provider this
-  // returns nothing and the plain search stands.
-  //
-  // The widening is an upgrade to results the user is already looking at, not a
-  // gate in front of them, so it is not awaited: `semantic.search` re-embeds every
-  // stale bookmark on a cold index, and holding the loop for it pinned the search
-  // box shut long after the list had filtered down. A widening that answers late
-  // is harmless — `widenPlanSearch` only touches the plan that still asks for its
-  // term — and `semantic.search` answers [] on failure rather than rejecting.
-  const widenSearch = useCallback(
-    async (searchTerm) => {
-      const ids = await semantic.search(searchTerm, bookmarks);
-      if (ids.length === 0) return;
-      setLastAction((plan) => widenPlanSearch(plan, searchTerm, ids));
-    },
-    [bookmarks, semantic]
-  );
-
-  const runPlanSteps = useCallback(
-    async (steps, plan) => {
-      // What this plan shows, computed from the plan itself for the same reason
-      // `handleOrganize` takes a list: the render carrying it has not happened yet.
-      const inView = () => applyManualFilters(effectiveFilters, applyAgentPlan(plan, bookmarks));
-      for (const step of sortStepsByPriority(steps)) {
-        if (step.action === "help") setIsHelpModalOpen(true);
-        if (step.action === "importBookmarks" || step.action === "exportBookmarks")
-          setIsImportExportModalOpen(true);
-        if (step.action === "removeDuplicates") {
-          const inView = applyAgentPlan(plan, bookmarks);
-          await stageDuplicateReview(inView);
-        }
-        if (step.action === "searchBookmarks" && step.parameters?.searchTerm)
-          widenSearch(step.parameters.searchTerm);
-        if (step.action === "weeklyDigest") await showDigest();
-        if (step.action === "organizeBookmarks")
-          await handleOrganize(inView(), step.parameters?.fields);
-        if (REORDER_ACTIONS.includes(step.action)) await handlePersistReorderFromAgent(step);
-      }
-    },
-    [
-      bookmarks,
-      effectiveFilters,
-      handleOrganize,
-      handlePersistReorderFromAgent,
-      stageDuplicateReview,
-      showDigest,
-      widenSearch,
-      t,
-    ]
-  );
-
-  // The natural-language box fronts the provider, so it is enabled only when a
-  // provider can actually be asked something — the same readiness rule the
-  // dedupe and embedding paths apply (#86). A locked key keeps the box open:
-  // submitting a query is how the user reaches the engine's unlock prompt.
-  const isAgentConfigured = isSearchEnabled(runtimeProvider, providerOptions, encryption.locked);
   // #340 (review): the gate toast answers a press, and it yields the moment
   // its answer stops being true — a provider configured while the notice is
   // up must not leave it hanging once Options closes.
@@ -1396,26 +1312,32 @@ const BookmarkApp = () => {
   // search uses to reach the unlock flow — locked settings mean it is off.
   const canAutoTag = isSearchEnabled(runtimeProvider, providerOptions, false);
 
-  const { run: runAgent } = useAgentEngine({
+  const [dismissedAgentRun, setDismissedAgentRun] = useState(null);
+  const {
+    isProcessing: agentRunning,
+    lastRun: agentLastRun,
+    run: runAgent,
+    cancel: cancelAgent,
+  } = useAgentEngine({
+    agentProfile: agentConfig.activeAgent,
+    controller: appController,
     provider: runtimeProvider,
     providerOptions,
+    allProviderOptions: providerOptionsMap,
     locked: encryption.locked,
-    plan: lastAction,
-    onPlan: setLastAction,
-    onSteps: runPlanSteps,
     showMessage: showCustomMessage,
   });
 
   // #340: the overlay's Ask — the retired field's Enter path, minus the field.
   // The overlay closes before the ask goes out: Spotlight is a summoner, not a
   // progress pane, and an error dialog must not stack its focus trap over the
-  // closing overlay. "options" stays the one query that is not a query; it
-  // predates the agent and costs nothing to keep working.
+  // closing overlay. "options" stays an explicit local fast-path command (also
+  // exposed via `view_navigate`) so Help's chip works offline without a model call.
   const handleAgentAsk = useCallback(
     (query) => {
       setIsAgentBarOpen(false);
-      if (query.toLowerCase() === "options") {
-        setIsOptionsOpen(true);
+      if (query.trim().toLowerCase() === "options") {
+        appController.navigate("options");
         return;
       }
       setBookmarksToDelete([]);
@@ -1423,7 +1345,7 @@ const BookmarkApp = () => {
       closeWorkspaceViews();
       runAgent(query);
     },
-    [closeWorkspaceViews, runAgent]
+    [appController, closeWorkspaceViews, runAgent]
   );
 
   // ─── Import handlers ─────────────────────────────────────────────────────────
@@ -1911,6 +1833,42 @@ const BookmarkApp = () => {
                     <AgentPlan steps={lastAction} error={lastAction.action === "error"} />
                   </div>
                 )}
+
+                {agentRunning && (
+                  <div
+                    className="mb-4 p-3 rounded-lg border border-border bg-primary-bg flex items-center justify-between gap-3"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <span className="text-sm text-primary-text">{t("app.agentRunning")}</span>
+                    <Button type="button" intent="secondary" onClick={cancelAgent}>
+                      {t("common.stop")}
+                    </Button>
+                  </div>
+                )}
+
+                {!agentRunning &&
+                  agentLastRun?.text &&
+                  !agentLastRun.error &&
+                  !agentLastRun.aborted &&
+                  dismissedAgentRun !== agentLastRun && (
+                    <div
+                      className="mb-4 p-3 rounded-lg border border-border bg-primary-bg flex items-start justify-between gap-3"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <p dir="auto" className="text-sm text-primary-text m-0">
+                        {agentLastRun.text}
+                      </p>
+                      <Button
+                        type="button"
+                        intent="secondary"
+                        onClick={() => setDismissedAgentRun(agentLastRun)}
+                      >
+                        {t("common.dismiss")}
+                      </Button>
+                    </div>
+                  )}
 
                 <LinkSweepBar
                   running={sweep.running}

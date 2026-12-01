@@ -111,6 +111,11 @@ export const dialogMessages = {
 
   // BookmarkApp
   app: {
+    agentPartialError: {
+      one: "{detail} 1 earlier step already completed — review changes before retrying.",
+      other: "{detail} {count} earlier steps already completed — review changes before retrying.",
+    },
+    agentRunning: "Agent is working…",
     alreadyOrganized: "Nothing to change — these bookmarks are already organized.",
     applyFailed: "Failed to apply the changes. Please try again.",
     archiveStop: "Stop ({done}/{total})",

@@ -42,7 +42,8 @@ and tested without a UI:
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `useBookmarkStore`        | The active store, the bookmark list, every write path, and the inverse each write records.                        |
 | `useLLMSettings`          | Which provider is in use, its options, and the passphrase lock protecting the API key at rest.                    |
-| `useAgentEngine`          | One agent request: rate limiting, cancellation, discarding superseded replies, parsing, and error classification. |
+| `useAgentConfig`          | Local-only persisted built-in/custom agent profiles and WebMCP toolset/policy settings, sanitized on read.        |
+| `useAgentEngine`          | Multi-step agent run lifecycle: profile resolution, rate limiting, cancellation, tool execution, fallback/errors. |
 | `useBookmarkSelection`    | Which bookmarks are selected, and the pointer and key gestures that change that.                                  |
 | `useKeyboardShortcuts`    | App-level shortcuts, suspended while a dialog is open.                                                            |
 | `useLinkSweep`            | The dead-link sweep: which links to check next, how fast, and where the answers go.                               |
@@ -54,11 +55,11 @@ and tested without a UI:
 
 The dividing line is worth stating, because it is what keeps the orchestration
 from creeping back: a hook owns a rule, the component owns the consequences.
-`useAgentEngine` produces a plan and hands the steps back; opening a dialog or
-persisting an order in response is the component's business. `useBookmarkSelection`
-decides what is selected; deleting the selection is not its concern. The agent
-plan itself is component state, since the view, the manual filters, and a
-persisted reorder all read it.
+`useAgentEngine` orchestrates multi-step tool calls against the canonical tool
+registry and `useAppController`'s stable facade rather than dispatching actions
+from component ladders. `useBookmarkSelection` decides what is selected;
+deleting the selection is not its concern. The agent plan itself is component
+state, since the view, the manual filters, and a persisted reorder all read it.
 
 `src/popup/QuickAdd.jsx` is a separate small surface, but it uses the same store
 hook and theme hook so bookmark writes do not fork. It passes no undo recorder,
@@ -982,16 +983,29 @@ need nothing.
 ## LLM boundary
 
 The factory in `src/llm/index.js` exposes each provider on the Vercel AI SDK:
-`generate(prompt)` for plain text (digest, organizer, dedupe, form suggestions)
-and `generatePlan(prompt)` for the agent engine, which requests the plan
-against `PLAN_JSON_SCHEMA` (`llm/normalize.js`) so the answer arrives as JSON or
-an error — there is no response-text reconstruction. What comes back is still
-normalized through the same per-action whitelist before anything applies it,
-because the schema describes a shape, not a permission. The schema travels as
-non-strict JSON schema — the open `parameters` object is deliberate, and strict
-schema modes cannot express it — and hosted providers are addressed on the Chat
-Completions contract their configurable endpoints speak, not a newer endpoint an
-OpenAI-compatible proxy may not implement. Model discovery queries
+`generate(prompt)` for plain text (digest, organizer, dedupe, form suggestions),
+`generatePlan(prompt)` against `PLAN_JSON_SCHEMA` (`llm/normalize.js`) where
+legacy JSON-plan compatibility is needed, and `runAgent(...)` (`llm/agentRunner.js`)
+for multi-step built-in tool calling over the canonical tool registry
+(`tool`, `stepCountIs` capped to 1–12 steps, `abortSignal`, and a 60s timeout).
+Saved-view loading (`utils/smartViews.js`) keeps `normalize.js`'s per-action
+whitelist intact because views store filter/sort steps as untrusted JSON.
+All built-in agent profiles and WebMCP toolset/policy settings live in
+`useAgentConfig` / `src/tools/agentProfiles.js` (`extensionStorage.js` local area
+only, never `.sync`) and are re-sanitized on every read as untrusted data.
+
+To block indirect prompt injection during multi-step runs, `llm/agentRunner.js`
+passes untrusted tool outputs (bookmark titles, URLs, descriptions, tags,
+folders, and any `untrusted: true` payload) through `llm/containment.js`
+(`<bookmark_data>...</bookmark_data>`, bounded length, delimiter escaping) before
+returning results to the SDK loop, while emitting unwrapped step events to the UI.
+When a local provider/model (e.g. Ollama or LM Studio) rejects native tool
+calling (`UnsupportedFunctionalityError` or HTTP 400 tool-unsupported),
+`runAgent` automatically falls back to a dynamic single-shot JSON plan schema
+derived solely from the active agent's resolved tools and executes calls through
+the same `PolicyGate`. Schema modes stay non-strict (`strictJsonSchema: false`)
+because tool parameters include open metadata patches, and hosted endpoints use
+Chat Completions for compatibility with configurable proxies. Model discovery queries
 the endpoint and shows only what it serves; no model name is hardcoded, so a
 provider without a chosen model refuses locally with a message instead of
 failing on a request. The SDK itself is reached only through a dynamic import
@@ -1001,8 +1015,8 @@ run by `build:chrome` after the Vite build, fails the build when a lazy vendor
 chunk (`ai-vendor`, `three`, or the Firebase chunks) is statically reachable
 from either entry — the shape `manualChunks`'s object form accidentally
 produced once, through Rollup's shared CJS interop helper (#362).
-Provider failure falls back to ordinary bookmark search; persistence is still
-performed only by a store operation initiated by application behavior.
+Provider failure falls back to ordinary bookmark search and local semantic ranking;
+persistence is still performed only through the canonical store/controller contract.
 
 Runtime provider settings override build-time defaults and remain in browser
 storage. They are user configuration, not repository configuration, and must

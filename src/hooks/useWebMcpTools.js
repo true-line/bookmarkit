@@ -34,6 +34,8 @@ function buildProxyController(controllerRef, listRef) {
     getUiState: () => controllerRef.current?.getUiState?.() ?? {},
     semanticSearch: (q, list) => controllerRef.current?.semanticSearch?.(q, list) ?? [],
     setAgentPlan: (steps, opts) => controllerRef.current?.setAgentPlan?.(steps, opts),
+    widenAgentSearch: (searchTerm, ids) =>
+      controllerRef.current?.widenAgentSearch?.(searchTerm, ids),
     setManualFilters: (next) => controllerRef.current?.setManualFilters?.(next),
     clearFilters: (target) => controllerRef.current?.clearFilters?.(target),
     navigate: (dest) => controllerRef.current?.navigate?.(dest),
