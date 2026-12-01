@@ -114,7 +114,10 @@ async function writePatch(chromeStore, id, patch) {
     lastOpenedAt: patch.lastOpenedAt ?? meta.lastOpenedAt ?? "",
     folderId: patch.folderId ?? meta.folderId ?? "",
     createdAt: meta.createdAt ?? "",
-    updatedAt: new Date().toISOString(),
+    // #409: an explicit patch timestamp is honored, not restamped — the sync
+    // engine's applies must carry the moment the change HAPPENED (last-write-
+    // wins compares those), and every other caller stamps before it lands.
+    updatedAt: patch.updatedAt ?? new Date().toISOString(),
   });
 }
 
@@ -227,6 +230,9 @@ export function createLocalCompositeStore(options = {}) {
         rating: bookmark.rating || 0,
         faviconUrl: bookmark.faviconUrl || node.faviconUrl || "",
         urlStatus: bookmark.urlStatus || "valid",
+        // #409: a bookmark adopted from the cloud arrives with the reason its
+        // last check failed — dropping it here would silence that history.
+        urlStatusReason: normalizeStatusReason(bookmark.urlStatusReason),
         lastOpenedAt: bookmark.lastOpenedAt || "",
         folderId: bookmark.folderId || "",
         createdAt: bookmark.createdAt || now,

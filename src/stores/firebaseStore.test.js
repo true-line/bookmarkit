@@ -486,6 +486,29 @@ describe("firebaseStore document identity (#407)", () => {
       expect.objectContaining({ title: "Replaced", url: "https://replaced.example" }),
     ]);
   });
+
+  it("putMany writes a full document keyed by uuid, keeping the item's own timestamps", async () => {
+    const store = await initialized();
+
+    await store.putMany([
+      {
+        uuid: "3f2504e0-4f89-4bd3-9a0c-0305e82c3301",
+        title: "Synced",
+        url: "https://synced.example/",
+        updatedAt: "2026-06-01T00:00:00.000Z",
+      },
+    ]);
+
+    const doc = sdk.docs[0];
+    expect(doc.id).toBe("3f2504e0-4f89-4bd3-9a0c-0305e82c3301");
+    expect(doc.data.title).toBe("Synced");
+    // The sync's timestamps are the bookmark's, not the upload's, and no
+    // device id rides along (#407).
+    expect(doc.data.updatedAt).toBe("2026-06-01T00:00:00.000Z");
+    expect(doc.data).not.toHaveProperty("id");
+    const listed = await store.list();
+    expect(listed[0].id).toBe("3f2504e0-4f89-4bd3-9a0c-0305e82c3301");
+  });
 });
 
 describe("firebaseStore parity with the local stores (#359)", () => {
