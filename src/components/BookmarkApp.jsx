@@ -32,6 +32,7 @@ import { openedPatch } from "../utils/openHistory.js";
 import { currentSmartView, isViewWorthSaving, matchingViewId } from "../utils/smartViews.js";
 import { useSemanticDedupe } from "../hooks/useSemanticDedupe.js";
 import { isSafeHttpUrl } from "../utils/url.js";
+import { hasVisibleRunContent } from "../utils/agentSteps.js";
 import { parseNetscapeHtml } from "../utils/netscapeBookmarks.js";
 import { remoteFaviconsEnabled, setRemoteFaviconsEnabled } from "../utils/favicon.js";
 import { effectsEnabled, setEffectsEnabled } from "../utils/effects.js";
@@ -1337,13 +1338,7 @@ const BookmarkApp = () => {
     showMessage: showCustomMessage,
   });
   const visibleAgentRun =
-    agentRunning ||
-    (agentLastRun &&
-      dismissedAgentRun !== agentLastRun &&
-      (Boolean(agentLastRun.text?.trim()) ||
-        (Array.isArray(agentLastRun.steps) && agentLastRun.steps.length > 0) ||
-        agentLastRun.aborted ||
-        agentLastRun.partial))
+    agentRunning || (dismissedAgentRun !== agentLastRun && hasVisibleRunContent(agentLastRun))
       ? agentLastRun
       : null;
 

@@ -114,6 +114,23 @@ describe("AgentPlan (#255, #399)", () => {
 
     rerender(
       <AgentPlan
+        agentName="Researcher"
+        run={{
+          text: "",
+          steps: [],
+          error: { message: "API key rejected." },
+          partial: false,
+          aborted: false,
+        }}
+        onDismissRun={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("status")).toHaveClass("ui-agent-plan--error");
+    expect(screen.getByRole("status")).toHaveTextContent("API key rejected.");
+    expect(screen.getByRole("button", { name: "Dismiss agent response" })).toBeInTheDocument();
+
+    rerender(
+      <AgentPlan
         agentName="Assistant"
         run={{ text: "", steps: [], error: null, partial: false, aborted: true }}
       />
