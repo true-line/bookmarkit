@@ -92,6 +92,67 @@ export const dialogMessages = {
   agentPlan: {
     action: "<strong>Agent Action:</strong> {action}",
     plan: "Agent Plan:",
+    running: "{agent} is working…",
+    runningWithStep: "{agent} · {step}…",
+    runningGeneric: "Working…",
+    aborted: "Stopped before completion.",
+    partialNotice: "Stopped after an error; earlier steps already ran.",
+    dismissRun: "Dismiss agent response",
+    clearFilter: "Clear agent filter",
+    stepsSummary: {
+      one: "1 step",
+      other: "{count} steps",
+    },
+    showSteps: "Show steps",
+    hideSteps: "Hide steps",
+    outcomes: {
+      ok: "Done",
+      proposed: "Staged for review",
+      skipped: "Skipped",
+      denied: "Denied",
+      error: "Error",
+    },
+    tools: {
+      bookmarks_search: "Search bookmarks",
+      bookmarks_get: "Read bookmark details",
+      bookmarks_stats: "Inspect library stats",
+      folders_list: "List folders",
+      tags_list: "List tags",
+      app_get_state: "Check workspace state",
+      view_set_agent_filter: "Filter visible bookmarks",
+      view_set_manual_filters: "Update manual filters",
+      view_clear_filters: "Clear filters",
+      view_navigate: "Open view",
+      view_set_layout: "Change layout",
+      selection_set: "Update selection",
+      bookmark_open_editor: "Open bookmark editor",
+      bookmark_open: "Open bookmark",
+      saved_views_list: "List saved views",
+      saved_views_apply: "Apply saved view",
+      saved_views_save: "Save view",
+      saved_views_delete: "Delete saved view",
+      bookmarks_create: "Create bookmark",
+      bookmarks_update: "Update bookmark",
+      bookmarks_bulk_edit: "Bulk edit bookmarks",
+      bookmarks_delete: "Stage bookmark deletion",
+      bookmarks_persist_order: "Save bookmark order",
+      history_undo: "Undo last change",
+      folders_move_bookmarks: "Move bookmarks to folder",
+      folders_rename: "Rename folder",
+      folders_dissolve: "Remove folder",
+      bookmarks_export: "Export bookmarks",
+      bookmarks_import_stage: "Stage bookmark import",
+      duplicates_find: "Find duplicates",
+      digest_generate: "Generate weekly digest",
+      bookmarks_organize: "Suggest organization",
+      links_sweep_control: "Control link check",
+      links_check_single: "Check link status",
+      links_find_archive: "Look up archived copy",
+      page_fetch_metadata: "Fetch page metadata",
+      settings_get: "Read settings",
+      settings_update: "Update settings",
+      settings_llm_update: "Update model selection",
+    },
   },
   starRating: {
     // The mockup's static radiogroup name; the readout below is the live
@@ -177,10 +238,13 @@ export const dialogMessages = {
     urlCheckUnavailable: "URL check not available in extension context.",
   },
 
-  // AgentSpotlightBar (#340) — the ask as a Spotlight overlay, landing #339's
-  // decision: the strip keeps no agent field in any provider state, and the
-  // gate toast answers the summon when no provider is configured.
+  // AgentSpotlightBar (#340, #399) — the ask as a Spotlight overlay, landing
+  // #339's decision: the strip keeps no agent field in any provider state, and
+  // the gate toast answers the summon when no provider is configured.
   agentBar: {
+    agentLabel: "Agent profile",
+    agentProviderMissing:
+      "{agent}'s provider is not configured. Open Options or choose another agent.",
     ask: "Ask",
     askLabel: "Ask AI agent",
     dismissNotice: "Dismiss notice",

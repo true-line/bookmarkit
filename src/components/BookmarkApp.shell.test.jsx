@@ -735,6 +735,29 @@ describe("BookmarkApp's agent bar (#340)", () => {
     expect(screen.getByRole("dialog", { name: "Options" })).toBeInTheDocument();
   });
 
+  it("shows the agent selector inside Spotlight, switches profiles cleanly, and preserves focus restoration (#399)", async () => {
+    installViewport();
+    await configureProvider();
+
+    const trigger = screen.getByRole("button", { name: "Add" });
+    trigger.focus();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+
+    const input = await screen.findByLabelText("Ask AI agent");
+    expect(input).toHaveFocus();
+    const selector = screen.getByLabelText("Agent profile");
+    expect(selector).toHaveValue("assistant");
+
+    fireEvent.change(selector, { target: { value: "researcher" } });
+    expect(selector).toHaveValue("researcher");
+
+    fireEvent.keyDown(selector, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("search", { name: "AI Agent command bar" })).toBeNull();
+      expect(trigger).toHaveFocus();
+    });
+  });
+
   it("yields a stale gate notice once a provider becomes ready (#340 review)", async () => {
     installViewport();
     await renderShell();

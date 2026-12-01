@@ -1156,6 +1156,12 @@ const BookmarkApp = () => {
   });
 
   const agentConfig = useAgentConfig();
+  const [selectedAgentId, setSelectedAgentId] = useState(null);
+  const enabledAgents = useMemo(
+    () => agentConfig.profiles.filter((profile) => profile && profile.enabled !== false),
+    [agentConfig.profiles]
+  );
+  const activeAgent = agentConfig.getAgent(selectedAgentId);
 
   const { webMcpEnabled, setWebMcpEnabled, webMcpAvailable, registeredTools } = useWebMcpTools({
     controller: appController,
@@ -1229,7 +1235,7 @@ const BookmarkApp = () => {
       // out of whatever field the user is already in.
       "Mod+k": (event) => {
         event.preventDefault();
-        if (!isAgentConfigured) {
+        if (!anyAgentConfigured) {
           setAgentGateNotice(true);
           return;
         }
@@ -1285,28 +1291,31 @@ const BookmarkApp = () => {
   // The natural-language box fronts the active agent's provider, so it is
   // enabled only when that provider can actually be asked something (#86). A
   // locked key keeps the box open: submitting a query reaches the unlock prompt.
-  const { effectiveProvider: effectiveAgentProvider, effectiveOptions: effectiveAgentOptions } =
-    resolveEffectiveAgentLlm({
-      agentProfile: agentConfig.activeAgent,
-      provider: runtimeProvider,
-      providerOptions,
-      allProviderOptions: providerOptionsMap,
-    });
-  const isAgentConfigured = isSearchEnabled(
-    effectiveAgentProvider,
-    effectiveAgentOptions,
-    encryption.locked &&
-      !canRunWhileLocked({
-        effectiveProvider: effectiveAgentProvider,
-        effectiveOptions: effectiveAgentOptions,
-      })
+  const isProfileReady = useCallback(
+    (profile) => {
+      const { effectiveProvider, effectiveOptions } = resolveEffectiveAgentLlm({
+        agentProfile: profile,
+        provider: runtimeProvider,
+        providerOptions,
+        allProviderOptions: providerOptionsMap,
+      });
+      return isSearchEnabled(
+        effectiveProvider,
+        effectiveOptions,
+        encryption.locked && !canRunWhileLocked({ effectiveProvider, effectiveOptions })
+      );
+    },
+    [encryption.locked, providerOptions, providerOptionsMap, runtimeProvider]
   );
+  const isAgentConfigured = isProfileReady(activeAgent);
+  const anyAgentConfigured =
+    isAgentConfigured || enabledAgents.some((profile) => isProfileReady(profile));
   // #340 (review): the gate toast answers a press, and it yields the moment
   // its answer stops being true — a provider configured while the notice is
   // up must not leave it hanging once Options closes.
   useEffect(() => {
-    if (isAgentConfigured) setAgentGateNotice(false);
-  }, [isAgentConfigured]);
+    if (anyAgentConfigured) setAgentGateNotice(false);
+  }, [anyAgentConfigured]);
   // #301: Auto-Tag asks the provider directly and has no unlock prompt to
   // offer, so its gate is the same readiness without the locked pass-through
   // search uses to reach the unlock flow — locked settings mean it is off.
@@ -1319,7 +1328,7 @@ const BookmarkApp = () => {
     run: runAgent,
     cancel: cancelAgent,
   } = useAgentEngine({
-    agentProfile: agentConfig.activeAgent,
+    agentProfile: activeAgent,
     controller: appController,
     provider: runtimeProvider,
     providerOptions,
@@ -1327,6 +1336,16 @@ const BookmarkApp = () => {
     locked: encryption.locked,
     showMessage: showCustomMessage,
   });
+  const visibleAgentRun =
+    agentRunning ||
+    (agentLastRun &&
+      dismissedAgentRun !== agentLastRun &&
+      (Boolean(agentLastRun.text?.trim()) ||
+        (Array.isArray(agentLastRun.steps) && agentLastRun.steps.length > 0) ||
+        agentLastRun.aborted ||
+        agentLastRun.partial))
+      ? agentLastRun
+      : null;
 
   // #340: the overlay's Ask — the retired field's Enter path, minus the field.
   // The overlay closes before the ask goes out: Spotlight is a summoner, not a
@@ -1340,6 +1359,7 @@ const BookmarkApp = () => {
         appController.navigate("options");
         return;
       }
+      setDismissedAgentRun(null);
       setBookmarksToDelete([]);
       // #296/#295: a query names the list it wants; a workspace view yields to it.
       closeWorkspaceViews();
@@ -1827,48 +1847,28 @@ const BookmarkApp = () => {
               />
             ) : (
               <>
-                {/* Agent plan display */}
-                {lastAction && (
+                {/* Agent status, reply, step trace, and active filter projection (#399) */}
+                {(lastAction || agentRunning || visibleAgentRun) && (
                   <div className="mb-4">
-                    <AgentPlan steps={lastAction} error={lastAction.action === "error"} />
+                    <AgentPlan
+                      steps={lastAction}
+                      error={Boolean(
+                        lastAction && !Array.isArray(lastAction) && lastAction.action === "error"
+                      )}
+                      running={agentRunning}
+                      agentName={
+                        agentLastRun?.agentId
+                          ? (agentConfig.profiles.find((p) => p.id === agentLastRun.agentId)
+                              ?.name ?? "")
+                          : activeAgent.name
+                      }
+                      run={visibleAgentRun}
+                      onCancel={cancelAgent}
+                      onDismissRun={() => setDismissedAgentRun(agentLastRun)}
+                      onClearFilter={lastAction ? resetSearch : undefined}
+                    />
                   </div>
                 )}
-
-                {agentRunning && (
-                  <div
-                    className="mb-4 p-3 rounded-lg border border-border bg-primary-bg flex items-center justify-between gap-3"
-                    role="status"
-                    aria-live="polite"
-                  >
-                    <span className="text-sm text-primary-text">{t("app.agentRunning")}</span>
-                    <Button type="button" intent="secondary" onClick={cancelAgent}>
-                      {t("common.stop")}
-                    </Button>
-                  </div>
-                )}
-
-                {!agentRunning &&
-                  agentLastRun?.text &&
-                  !agentLastRun.error &&
-                  !agentLastRun.aborted &&
-                  dismissedAgentRun !== agentLastRun && (
-                    <div
-                      className="mb-4 p-3 rounded-lg border border-border bg-primary-bg flex items-start justify-between gap-3"
-                      role="status"
-                      aria-live="polite"
-                    >
-                      <p dir="auto" className="text-sm text-primary-text m-0">
-                        {agentLastRun.text}
-                      </p>
-                      <Button
-                        type="button"
-                        intent="secondary"
-                        onClick={() => setDismissedAgentRun(agentLastRun)}
-                      >
-                        {t("common.dismiss")}
-                      </Button>
-                    </div>
-                  )}
 
                 <LinkSweepBar
                   running={sweep.running}
@@ -2011,6 +2011,10 @@ const BookmarkApp = () => {
           onClose={() => setIsAgentBarOpen(false)}
           onDismissNotice={() => setAgentGateNotice(false)}
           onSubmit={handleAgentAsk}
+          agents={enabledAgents}
+          selectedAgentId={activeAgent.id}
+          onSelectAgent={setSelectedAgentId}
+          providerReady={isAgentConfigured}
         />
         {isHelpModalOpen && <HelpModal onClose={() => setIsHelpModalOpen(false)} />}
         {isOptionsOpen && (

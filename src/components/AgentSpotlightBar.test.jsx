@@ -17,7 +17,17 @@ afterEach(() => {
 
 // A focusable element behind the overlay, so focus restoration has somewhere
 // to go back to.
-const Harness = ({ open, noticeOpen, onClose, onDismissNotice, onSubmit }) => (
+const Harness = ({
+  open,
+  noticeOpen,
+  onClose,
+  onDismissNotice,
+  onSubmit,
+  agents,
+  selectedAgentId,
+  onSelectAgent,
+  providerReady,
+}) => (
   <div>
     <button type="button" aria-label="somewhere behind">
       somewhere behind
@@ -28,6 +38,10 @@ const Harness = ({ open, noticeOpen, onClose, onDismissNotice, onSubmit }) => (
       onClose={onClose}
       onDismissNotice={onDismissNotice}
       onSubmit={onSubmit}
+      agents={agents}
+      selectedAgentId={selectedAgentId}
+      onSelectAgent={onSelectAgent}
+      providerReady={providerReady}
     />
   </div>
 );
@@ -135,6 +149,60 @@ describe("AgentSpotlightBar's overlay (#340)", () => {
 
     vi.advanceTimersByTime(150);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes immediately on Escape when data-ui-motion='reduce' is active", () => {
+    document.documentElement.setAttribute("data-ui-motion", "reduce");
+    try {
+      const { onClose } = renderBar();
+      fireEvent.keyDown(screen.getByLabelText("Ask AI agent"), { key: "Escape" });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      document.documentElement.removeAttribute("data-ui-motion");
+    }
+  });
+
+  it("renders enabled agent profiles, keeps focus on input on summon, and notifies on switch (#399)", () => {
+    const onSelectAgent = vi.fn();
+    renderBar({
+      agents: [
+        { id: "assistant", name: "Assistant", enabled: true },
+        { id: "librarian", name: "Librarian", enabled: true },
+        { id: "disabled-agent", name: "Hidden Agent", enabled: false },
+      ],
+      selectedAgentId: "assistant",
+      onSelectAgent,
+    });
+
+    const input = screen.getByLabelText("Ask AI agent");
+    const select = screen.getByLabelText("Agent profile");
+    expect(input).toHaveFocus();
+    expect(select).toHaveValue("assistant");
+    expect(screen.queryByRole("option", { name: "Hidden Agent" })).toBeNull();
+
+    fireEvent.change(select, { target: { value: "librarian" } });
+    expect(onSelectAgent).toHaveBeenCalledWith("librarian");
+  });
+
+  it("shows an inline alert and blocks submit when the selected agent's provider is not ready (#399)", () => {
+    const onSubmit = vi.fn();
+    renderBar({
+      agents: [{ id: "link-doctor", name: "Link Doctor", enabled: true }],
+      selectedAgentId: "link-doctor",
+      onSelectAgent: vi.fn(),
+      providerReady: false,
+      onSubmit,
+    });
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Link Doctor's provider is not configured. Open Options or choose another agent."
+    );
+    const input = screen.getByLabelText("Ask AI agent");
+    fireEvent.change(input, { target: { value: "check links" } });
+    expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
+    fireEvent.submit(screen.getByRole("search", { name: "AI Agent command bar" }));
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });
 

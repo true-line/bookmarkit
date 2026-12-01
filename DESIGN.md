@@ -352,6 +352,15 @@ has no keyboard — whether the top bar grows a summon affordance or the
 agent stays desktop-only is undecided; no strip field returns in either
 case.
 
+In #399, `AgentSpotlightBar` adds a compact agent profile `<select>` after
+the query input (keeping the input as the focus trap's first stop) and an
+inline `role="alert"` notice when the chosen profile's effective provider is
+not ready, while `Cmd/Ctrl+K` still opens Spotlight as long as at least one
+enabled profile is configured. `AgentPlan` renders live multi-step status with
+a **Stop** control, a collapsible tool step trace with outcome badges, plain-text
+replies (`dir="auto"`, never HTML injection), and an independent **Clear agent
+filter** button when a filter projection is active.
+
 ### The manager shell (#283)
 
 `SidebarNav` is the mockup's persistent navigation sidebar: a fixed rail from
