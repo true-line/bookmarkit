@@ -894,6 +894,30 @@ batch, and callers fall back to writing one bookmark at a time. The fallback is
 part of the contract rather than a workaround, so a new store is useful before it
 is complete.
 
+Cloud sync (#409) joins the local composite and an optional Firestore store
+through `syncEngine.js`: the composite stays the only store the app writes to,
+and the engine mirrors every change up and adopts every remote change down.
+Identity is the per-bookmark uuid, and the cloud document id IS the uuid, so
+the rule above holds by construction — a document never stores an `id` field
+for a read to trip over. The engine keeps one snapshot of the view each side
+last said (uuid → synced fields), and both directions are the same move: diff
+the fresh list of the changed side against it, write what differs to the
+other, and take the written view into the snapshot only after the write
+lands — a refused write stays behind and the next notification retries it,
+while an echo of a landed write finds nothing left to say. Notifications are
+ticks, not state: reconciles are serialized through one promise chain and
+re-read the side that changed, because a payload captured before earlier
+queued writes landed is already history. Conflicts resolve last-write-wins on
+the bookmark's own `updatedAt` at the initial reconcile; afterwards changes
+propagate by arrival until phase 4 adds field-level resolution and tombstones
+(a deletion made while the engine is off is forgotten — the cloud's copy
+reads as an adoption). `firebaseStore.putMany` is the engine's up-write: a
+full document keyed by uuid with the item's own timestamps preserved, so the
+cloud mirrors when a change happened rather than when it was uploaded. The
+engine is switched by `bm_sync_enabled`, off everywhere, until phase 3's
+wizard offers it; the old standalone Firebase store mode remains until the
+same phase retires it.
+
 ## Import/export
 
 `ImportExportContent` runs as the modal-standard dialog with an export tab and
