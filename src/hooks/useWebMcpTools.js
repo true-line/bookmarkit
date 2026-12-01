@@ -55,6 +55,28 @@ function buildProxyController(controllerRef, listRef) {
     dissolveFolder: (path) => controllerRef.current?.dissolveFolder?.(path),
     stageImport: (payload) => controllerRef.current?.stageImport?.(payload),
     downloadExport: (spec) => controllerRef.current?.downloadExport?.(spec),
+    proposeSemanticDuplicates: (list) =>
+      controllerRef.current?.proposeSemanticDuplicates?.(list) ?? { pairs: [] },
+    stageDuplicateReview: (rows) => controllerRef.current?.stageDuplicateReview?.(rows),
+    sweep: {
+      status: () => controllerRef.current?.sweep?.status?.() ?? {},
+      start: () => controllerRef.current?.sweep?.start?.(),
+      stop: () => controllerRef.current?.sweep?.stop?.(),
+    },
+    checkSingleUrl: (url, bookmark) => controllerRef.current?.checkSingleUrl?.(url, bookmark),
+    findArchiveSnapshots: (list) =>
+      controllerRef.current?.findArchiveSnapshots?.(list) ?? { rows: [], asked: [] },
+    fetchPageMetadata: (url) => controllerRef.current?.fetchPageMetadata?.(url) ?? null,
+    buildDigest: (list) => controllerRef.current?.buildDigest?.(list) ?? null,
+    openDigestView: (built) => controllerRef.current?.openDigestView?.(built),
+    organizeBookmarks: (list, fields) =>
+      controllerRef.current?.organizeBookmarks?.(list, fields) ?? [],
+    isLlmReady: () => Boolean(controllerRef.current?.isLlmReady?.()),
+    getSettings: () => controllerRef.current?.getSettings?.() ?? {},
+    getLlmProviderSummary: (provider) =>
+      controllerRef.current?.getLlmProviderSummary?.(provider) ?? null,
+    updateAppearanceSettings: (patch) => controllerRef.current?.updateAppearanceSettings?.(patch),
+    updateLlmPreferences: (patch) => controllerRef.current?.updateLlmPreferences?.(patch),
     savedViews: {
       list: () => controllerRef.current?.savedViews?.list?.() ?? [],
       getActiveId: () => controllerRef.current?.savedViews?.getActiveId?.() ?? null,

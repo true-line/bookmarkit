@@ -1033,10 +1033,10 @@ never be committed.
   strictly matches this extension's own `chromiumapp.org` host and
   `mode=signIn` query parameters, and hands the tab to
   `chrome-extension://<extension-id>/index.html` with the parameters intact.
-- Canonical tool registry & WebMCP (#212, #395, #396): tool descriptors, strict
-  zero-dependency JSON Schemas, risk tiers, and policy clamping live once in
-  `src/tools/` (`schema.js`, `registry.js`, `capabilities/*`), pure of React,
-  `ai`/`zod`, `chrome.*`, and `firebase/*`, and operate solely through
+- Canonical tool registry & WebMCP (#212, #395, #396, #397): tool descriptors,
+  strict zero-dependency JSON Schemas, risk tiers, and policy clamping live
+  once in `src/tools/` (`schema.js`, `registry.js`, `capabilities/*`), pure of
+  React, `ai`/`zod`, `chrome.*`, and `firebase/*`, and operate solely through
   `useAppController`'s ref-backed facade. Write, folder, and import/export
   toolsets (`bookmarks.write`, `folders.manage`, `import_export`) route
   exclusively through `useBookmarkStore`'s undo-recorded write path, default
@@ -1044,17 +1044,26 @@ never be committed.
   `DeleteConfirmModal`, `ImportExportContent`) under `propose_only` (and for
   `bookmarks_delete` / `bookmarks_import_stage` including `replace_all`), and
   require explicit `allowAutonomousDestructive` opt-in for non-confirmed
-  deletions. A hard security denylist rejects any secret or permission-mutation
-  capability (`apiKey`, `baseUrl`, passphrases, Firebase config, WebMCP/agent
-  policy toggles). WebMCP (`src/webmcp/`) registers from the full app page
-  only — the popup is too short-lived and the service worker has no document —
-  after an explicit per-user opt-in, defaults strictly to read-only
-  `collection.read` tools (`bookmarks_search`, `bookmarks_get`,
-  `bookmarks_stats`, `folders_list`, `tags_list`, `app_get_state`), forces
-  local-only substring matching on WebMCP `bookmarks_search` (never triggering
-  outbound embedding calls), bounds every list response, and exposes no fetch
-  route outside the service worker's SSRF-guarded boundary. Browsers without
-  WebMCP never see the surface.
+  deletions. Maintenance and settings toolsets (`maintenance.health`,
+  `settings.manage`) delegate duplicate/archive/organize flows to review
+  modals rather than direct writes, enforce `isPublicHttpUrl` and
+  worker-mediated `CHECK_URL` / `FETCH_PAGE_META` SSRF checks (marking fetched
+  metadata and title-bearing tool outputs `untrusted: true`; WebMCP
+  `page_fetch_metadata` is restricted to saved bookmark IDs and cannot switch
+  LLM providers), default `digest_generate` to local deterministic grouping
+  under `read_only`, block agents from enabling `remoteFavicons: true`, and
+  strictly allowlist non-secret preferences.
+  A hard security denylist rejects any secret or permission-mutation capability
+  and any raw or nested denylisted parameter (`apiKey`, `baseUrl`, passphrases,
+  encrypted blobs, Firebase config/tokens, WebMCP opt-in, agent/write policies).
+  WebMCP (`src/webmcp/`) registers from the full app page only — the popup is
+  too short-lived and the service worker has no document — after an explicit
+  per-user opt-in, defaults strictly to read-only `collection.read` tools
+  (`bookmarks_search`, `bookmarks_get`, `bookmarks_stats`, `folders_list`,
+  `tags_list`, `app_get_state`), forces local-only substring matching on
+  WebMCP `bookmarks_search` (never triggering outbound embedding calls), bounds
+  every list response, and exposes no fetch route outside the service worker's
+  SSRF-guarded boundary. Browsers without WebMCP never see the surface.
 - The release archive includes `LICENSE` and generated
   `THIRD-PARTY-NOTICES.md`. The latter is derived from the locked production
   dependency closure and checked for drift in CI.
