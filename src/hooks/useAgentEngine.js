@@ -79,6 +79,7 @@ function createInitialRun(query, agentId) {
     text: "",
     steps: [],
     error: null,
+    partial: false,
     aborted: false,
     fallbackUsed: false,
   };
@@ -87,6 +88,39 @@ function createInitialRun(query, agentId) {
 function appendStepToRun(prev, query, agentId, stepEvent) {
   const base = prev || createInitialRun(query, agentId);
   return { ...base, steps: [...base.steps, stepEvent] };
+}
+
+function handleAgentRunError({
+  error,
+  effectiveProvider,
+  completedSteps,
+  trimmed,
+  profile,
+  state,
+  isCurrent,
+  setLastRun,
+}) {
+  console.error("Agent engine error:", error);
+  const classified = classifyLLMError(error, effectiveProvider);
+  const hasCompletedSteps = completedSteps.length > 0;
+  setLastRun((prev) => ({
+    ...createInitialRun(trimmed, profile.id),
+    steps: prev?.steps?.length ? prev.steps : completedSteps,
+    error: classified,
+    partial: hasCompletedSteps,
+  }));
+  if (hasCompletedSteps) {
+    state.showMessage?.(
+      getMessages()("app.agentPartialError", {
+        detail: classified.message,
+        count: completedSteps.length,
+      }),
+      "info"
+    );
+    return;
+  }
+  state.showMessage?.(classified.message, "error");
+  triggerFallbackSearch(state.controller, trimmed, isCurrent);
 }
 
 async function executeAgentRun({ state, trimmed, profile, signal, isCurrent, setLastRun }) {
@@ -102,6 +136,7 @@ async function executeAgentRun({ state, trimmed, profile, signal, isCurrent, set
     providerOptions: state.providerOptions,
     allProviderOptions: state.allProviderOptions,
   });
+  const completedSteps = [];
 
   try {
     const resolvedTools = state.registry.resolveTools(toolScope);
@@ -123,8 +158,9 @@ async function executeAgentRun({ state, trimmed, profile, signal, isCurrent, set
         });
       },
       onStep: (stepEvent) => {
-        if (isCurrent())
-          setLastRun((prev) => appendStepToRun(prev, trimmed, profile.id, stepEvent));
+        if (!isCurrent()) return;
+        completedSteps.push(stepEvent);
+        setLastRun((prev) => appendStepToRun(prev, trimmed, profile.id, stepEvent));
       },
     });
     if (!isCurrent()) return;
@@ -134,20 +170,22 @@ async function executeAgentRun({ state, trimmed, profile, signal, isCurrent, set
       text: result?.text ?? "",
       steps: Array.isArray(result?.steps) ? result.steps : [],
       error: null,
+      partial: false,
       aborted: Boolean(result?.aborted),
       fallbackUsed: Boolean(result?.fallbackUsed),
     });
   } catch (error) {
     if (signal.aborted || error?.name === "AbortError" || !isCurrent()) return;
-    console.error("Agent engine error:", error);
-    const classified = classifyLLMError(error, effectiveProvider);
-    setLastRun((prev) => ({
-      ...createInitialRun(trimmed, profile.id),
-      steps: prev?.steps ?? [],
-      error: classified,
-    }));
-    state.showMessage?.(classified.message, "error");
-    triggerFallbackSearch(state.controller, trimmed, isCurrent);
+    handleAgentRunError({
+      error,
+      effectiveProvider,
+      completedSteps,
+      trimmed,
+      profile,
+      state,
+      isCurrent,
+      setLastRun,
+    });
   }
 }
 

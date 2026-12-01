@@ -343,4 +343,35 @@ describe("useAgentEngine (#398)", () => {
       model: "gemini-2.5-flash",
     });
   });
+
+  it("preserves completed steps and skips plain-search fallback when a later step fails after tools executed", async () => {
+    const showMessage = vi.fn();
+    const controller = makeMockController();
+    runAgentMock.mockImplementationOnce(async ({ onStep }) => {
+      onStep({
+        stepIndex: 0,
+        toolName: "bookmarks_create",
+        args: { title: "Docs", url: "https://example.com" },
+        result: okResult({ status: "proposed" }),
+        status: "ok",
+        durationMs: 4,
+      });
+      throw new Error("network down on follow-up step");
+    });
+
+    render(<Probe controller={controller} showMessage={showMessage} />);
+    await act(async () => engine.run("save docs bookmark"));
+
+    const lastRun = JSON.parse(screen.getByTestId("last-run").textContent);
+    expect(lastRun.partial).toBe(true);
+    expect(lastRun.steps).toHaveLength(1);
+    expect(lastRun.steps[0].toolName).toBe("bookmarks_create");
+    expect(lastRun.error.category).toBe("network");
+    expect(controller.setAgentPlan).not.toHaveBeenCalled();
+    expect(controller.widenAgentSearch).not.toHaveBeenCalled();
+    expect(showMessage).toHaveBeenCalledWith(
+      expect.stringMatching(/1 earlier step already completed/i),
+      "info"
+    );
+  });
 });
