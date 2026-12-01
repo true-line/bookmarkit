@@ -99,6 +99,11 @@ export function createSyncEngine({ local, cloud, onState }) {
   // uuid -> the local bookmark's device id, so a removal can find its target.
   let localIds = new Map();
   let unsubs = [];
+  // While the engine runs, every queued reconcile checks this before it does
+  // anything: after stop(), the subscriptions are gone but notifications may
+  // already sit on the chain, and without the guard the first of them would
+  // diff against a cleared snapshot and upload the whole collection.
+  let active = false;
   // Reconciles are serialized: the cloud's snapshot listener does not debounce,
   // so a write's echo arrives while the write that caused it is still in
   // flight. Queued behind it, the echo re-reads a world the write has already
@@ -129,14 +134,17 @@ export function createSyncEngine({ local, cloud, onState }) {
     if (creates.length === 0 && updatePatches.length === 0 && removals.length === 0) return;
     const createdIds = new Map();
     for (const item of creates) {
-      const node = await local.create({ ...syncedFields(item), uuid: item.uuid });
-      createdIds.set(item.uuid, node.id);
+      const uuid = uuidOf(item);
+      const node = await local.create({ ...syncedFields(item), uuid });
+      createdIds.set(uuid, node.id);
     }
     if (updatePatches.length > 0) await local.updateMany(updatePatches);
     if (removals.length > 0) await local.removeMany(removals.map(({ id }) => id));
+    if (!active) return; // stopped mid-apply: the state is no longer ours to touch
     for (const item of creates) {
-      syncedViews.set(item.uuid, syncedView(item));
-      localIds.set(item.uuid, createdIds.get(item.uuid) ?? localIds.get(item.uuid) ?? null);
+      const uuid = uuidOf(item);
+      syncedViews.set(uuid, syncedView(item));
+      localIds.set(uuid, createdIds.get(uuid) ?? localIds.get(uuid) ?? null);
     }
     for (const patch of updatePatches) syncedViews.set(patch.uuid, syncedView(patch));
     for (const { uuid } of removals) {
@@ -166,12 +174,14 @@ export function createSyncEngine({ local, cloud, onState }) {
       if (!nextByUuid.has(uuid)) toRemove.push(uuid);
     }
     if (toWrite.length === 0 && toRemove.length === 0) return;
+    if (!active) return; // stopped while this reconcile waited on the chain
     try {
       await write(toWrite, toRemove);
     } catch (error) {
       report("error", error);
       return;
     }
+    if (!active) return; // stopped mid-write: the snapshot was cleared on purpose
     for (const bookmark of toWrite) syncedViews.set(uuidOf(bookmark), syncedView(bookmark));
     for (const uuid of toRemove) {
       syncedViews.delete(uuid);
@@ -187,6 +197,7 @@ export function createSyncEngine({ local, cloud, onState }) {
   // the snapshot has already said. Nothing is written when there is nothing
   // to say; a no-op write would only cause another tick on the other side.
   const reconcileLocal = async () => {
+    if (!active) return;
     await reconcile(await local.list(), async (toWrite, toRemove) => {
       if (toWrite.length > 0) {
         await cloud.putMany(
@@ -198,6 +209,7 @@ export function createSyncEngine({ local, cloud, onState }) {
   };
 
   const reconcileCloud = async () => {
+    if (!active) return;
     await reconcile(await cloud.list(), async (toWrite, toRemove) => {
       // A fresh local read decides how each remote change lands: a uuid the
       // local store never had is a create, one it has is a patch against
@@ -225,64 +237,103 @@ export function createSyncEngine({ local, cloud, onState }) {
     chain = chain.then(reconcileCloud).catch((error) => report("error", error));
   };
 
+  // Release the subscriptions and drop every trace of the snapshot. Queued
+  // reconciles stay on the chain but the `active` guard turns them into
+  // no-ops, and a write that is already in flight lands without ever touching
+  // the cleared state. A stopped engine and a fresh one share nothing.
+  const shutdown = () => {
+    active = false;
+    unsubs.forEach((unsub) => unsub());
+    unsubs = [];
+    syncedViews = new Map();
+    localIds = new Map();
+    chain = Promise.resolve();
+  };
+
   return {
     /**
-     * Reconcile once, subscribe, and stay synced. The reconcile reads both
-     * sides and settles every uuid before any listener exists, so the first
-     * notifications describe the settled state rather than the work.
+     * Reconcile once, and stay synced. The subscriptions go up before the
+     * initial reconcile runs, and the reconcile itself is queued on the same
+     * serialized chain the notifications use — so a store that changes while
+     * startup is still reading notifies through the ordinary path, and its
+     * reconcile queues behind the initial one and diffs the settled snapshot.
+     * Nothing can fall into the gap between the reads and the subscriptions.
      */
     async start() {
       report("starting");
-      const locals = byUuid(await local.list());
-      const clouds = byUuid(await cloud.list());
-      const toPush = [];
-      const toCreate = [];
-      const toUpdate = [];
-      const union = new Set([...locals.keys(), ...clouds.keys()]);
-      for (const uuid of union) {
-        const onLocal = locals.get(uuid);
-        const onCloud = clouds.get(uuid);
-        if (onLocal && !onCloud) toPush.push(onLocal);
-        else if (onCloud && !onLocal) toCreate.push(onCloud);
-        else if (syncedView(onLocal) !== syncedView(onCloud)) {
-          // Both sides hold it and they disagree: the bookmark's own updatedAt
-          // decides (#409 — last-write-wins at the reconcile).
-          const localTime = Date.parse(onLocal.updatedAt ?? "") || 0;
-          const cloudTime = Date.parse(onCloud.updatedAt ?? "") || 0;
-          if (localTime >= cloudTime) toPush.push(onLocal);
-          else toUpdate.push(onCloud);
+      active = true;
+      const startup = chain.then(async () => {
+        if (!active) return;
+        const locals = byUuid(await local.list());
+        const clouds = byUuid(await cloud.list());
+        const toPush = [];
+        const toCreate = [];
+        const toUpdate = [];
+        const union = new Set([...locals.keys(), ...clouds.keys()]);
+        for (const uuid of union) {
+          const onLocal = locals.get(uuid);
+          const onCloud = clouds.get(uuid);
+          if (onLocal && !onCloud) toPush.push(onLocal);
+          else if (onCloud && !onLocal) toCreate.push(onCloud);
+          else if (syncedView(onLocal) !== syncedView(onCloud)) {
+            // Both sides hold it and they disagree: the bookmark's own updatedAt
+            // decides (#409 — last-write-wins at the reconcile).
+            const localTime = Date.parse(onLocal.updatedAt ?? "") || 0;
+            const cloudTime = Date.parse(onCloud.updatedAt ?? "") || 0;
+            if (localTime >= cloudTime) toPush.push(onLocal);
+            else toUpdate.push(onCloud);
+          }
         }
-      }
-      // The cloud wins locally first, then the local winners go up, and what
-      // remains on disk is the settled truth both directions diff against.
-      await applyLocally(
-        toCreate,
-        toUpdate.map((item) => ({
-          id: locals.get(uuidOf(item))?.id,
-          ...syncedFields(item),
-          uuid: uuidOf(item),
-        })),
-        []
-      );
-      if (toPush.length > 0) {
-        await cloud.putMany(
-          toPush.map((bookmark) => ({ ...syncedFields(bookmark), uuid: uuidOf(bookmark) }))
+        // The cloud wins locally first, then the local winners go up, and the
+        // snapshot records exactly what was said — the pushed views and the
+        // settled agreement, never a fresh read that could silently adopt a
+        // change the push never carried.
+        localIds = new Map([...locals].map(([uuid, bookmark]) => [uuid, bookmark.id]));
+        await applyLocally(
+          toCreate,
+          toUpdate.map((item) => ({
+            id: locals.get(uuidOf(item))?.id,
+            ...syncedFields(item),
+            uuid: uuidOf(item),
+          })),
+          []
         );
-      }
-      const settled = byUuid(await local.list());
-      syncedViews = new Map([...settled].map(([uuid, bookmark]) => [uuid, syncedView(bookmark)]));
-      localIds = new Map([...settled].map(([uuid, bookmark]) => [uuid, bookmark.id]));
+        if (toPush.length > 0) {
+          await cloud.putMany(
+            toPush.map((bookmark) => ({ ...syncedFields(bookmark), uuid: uuidOf(bookmark) }))
+          );
+        }
+        if (!active) return;
+        for (const bookmark of toPush) {
+          syncedViews.set(uuidOf(bookmark), syncedView(bookmark));
+        }
+        for (const uuid of union) {
+          if (!syncedViews.has(uuid)) {
+            syncedViews.set(uuid, syncedView(locals.get(uuid) ?? clouds.get(uuid)));
+          }
+        }
+      });
+      // Notifications queue behind the startup from here on — subscribing
+      // before this line would let one run against an empty snapshot.
+      chain = startup;
       unsubs.push(local.subscribe(handleLocal));
       unsubs.push(cloud.subscribe(handleCloud));
+      try {
+        await startup;
+      } catch (error) {
+        // Startup never leaves a half-built engine behind: the subscriptions
+        // are gone, the snapshot is empty, and the failure is named before it
+        // throws.
+        shutdown();
+        report("error", error);
+        throw error;
+      }
       report("synced");
     },
 
     /** Release both subscriptions and forget the snapshot. */
     stop() {
-      unsubs.forEach((unsub) => unsub());
-      unsubs = [];
-      syncedViews = new Map();
-      localIds = new Map();
+      shutdown();
       report("stopped");
     },
   };

@@ -309,5 +309,87 @@ describe("syncEngine (#409 phase 2)", () => {
   it("fails start when a side cannot be read, rather than syncing half-blind", async () => {
     cloud.list = async () => Promise.reject(new Error("permission-denied"));
     await expect(start()).rejects.toThrow(/permission-denied/u);
+    // The failure is named on the state channel too, not only thrown.
+    expect(states).toContainEqual({ status: "error", error: expect.any(Error) });
+    expect(states.at(-1)).toMatchObject({ status: "error" });
+    // And nothing is left running: no subscriptions, no snapshot.
+    const puts = cloud.calls.putMany;
+    local.items = [bm(13)];
+    await settle();
+    expect(cloud.calls.putMany).toBe(puts);
+  });
+
+  it("adopts a cloud document's uuid from its id when the data omits the field", async () => {
+    const { uuid, ...idOnly } = bm(14);
+    cloud.docs.set(uuid, { ...idOnly });
+    await start();
+
+    const adopted = local.items.find((b) => b.uuid === uuid);
+    expect(adopted.title).toBe("B14");
+    // The adopted identity is the document's, so an edit edits that document
+    // instead of minting a rival one.
+    await local.updateMany([{ id: adopted.id, title: "Retitled", updatedAt: adopted.updatedAt }]);
+    await settle();
+    expect(cloud.docs.has(uuid)).toBe(true);
+    expect(cloud.docs.get(uuid).title).toBe("Retitled");
+    expect([...cloud.docs.keys()].filter((key) => key === uuid)).toHaveLength(1);
+  });
+
+  it("does not lose a local change made while startup is still reading", async () => {
+    local.items = [bm(15)];
+    cloud.docs.set(UUID(15), { ...bm(15) });
+    // Hold the startup's cloud read open; the edit happens inside that window.
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const realList = cloud.list.bind(cloud);
+    cloud.list = async () => {
+      await gate;
+      return realList();
+    };
+
+    const startPromise = engine.start();
+    const item = local.items.find((b) => b.uuid === UUID(15));
+    await local.updateMany([
+      { id: item.id, title: "Edited mid-startup", updatedAt: "2026-07-01T00:00:00.000Z" },
+    ]);
+    release();
+    await startPromise;
+    await settle();
+
+    // The edit rode the ordinary notification path, queued behind the initial
+    // reconcile, and reached the cloud — it was not silently marked as said.
+    expect(cloud.docs.get(UUID(15)).title).toBe("Edited mid-startup");
+  });
+
+  it("a stop while a reconcile is queued prevents both its write and its bookkeeping", async () => {
+    local.items = [bm(16)];
+    cloud.docs.set(UUID(16), { ...bm(16) });
+    await start();
+
+    // Park the queued reconcile mid-flight, then stop underneath it.
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const realList = local.list.bind(local);
+    local.list = async () => {
+      await gate;
+      return realList();
+    };
+
+    const item = local.items.find((b) => b.uuid === UUID(16));
+    await local.updateMany([{ id: item.id, title: "Never uploaded" }]);
+    // Let the queued reconcile start and reach its gated read.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    engine.stop();
+    release();
+    await settle();
+
+    expect(cloud.docs.get(UUID(16)).title).toBe("B16");
+    const puts = cloud.calls.putMany;
+    await settle();
+    expect(cloud.calls.putMany).toBe(puts);
   });
 });
