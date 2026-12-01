@@ -1,5 +1,11 @@
 # bookmarkit
 
+## 0.22.0
+
+### Minor Changes
+
+- a3687e5: Upgrade built-in agent engine to multi-step Vercel AI SDK tool calling over the canonical tool registry with `<bookmark_data>` containment, non-tool local model fallback, configurable built-in agent profiles (`assistant`, `librarian`, `link-doctor`, `researcher`), and persisted WebMCP toolset configuration (`useAgentConfig`).
+
 ## 0.21.0
 
 ### Minor Changes
