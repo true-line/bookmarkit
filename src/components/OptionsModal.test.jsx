@@ -964,4 +964,41 @@ describe("OptionsModal decomposed Agents & WebMCP integration (#400)", () => {
     expect(sheet.contains(document.activeElement)).toBe(true);
     expect(document.activeElement).not.toBe(doneBtn);
   });
+
+  it("withholds agent & WebMCP config edits until persisted agentConfigLoaded hydrates", () => {
+    const onDefaultAgentIdChange = vi.fn();
+    const { rerender } = render(
+      <OptionsModal
+        {...baseProps}
+        agentConfigLoaded={false}
+        defaultAgentId="assistant"
+        onDefaultAgentIdChange={onDefaultAgentIdChange}
+        webMcpAvailable
+        webMcpEnabled
+      />
+    );
+
+    expect(screen.getByLabelText("Default Spotlight agent")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "New Agent" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit Assistant" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Configure WebMCP Tools…" })).toBeDisabled();
+
+    // Done while unloaded does not clobber persisted agent config
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onDefaultAgentIdChange).not.toHaveBeenCalled();
+
+    rerender(
+      <OptionsModal
+        {...baseProps}
+        agentConfigLoaded
+        defaultAgentId="librarian"
+        onDefaultAgentIdChange={onDefaultAgentIdChange}
+        webMcpAvailable
+        webMcpEnabled
+      />
+    );
+    expect(screen.getByLabelText("Default Spotlight agent")).toBeEnabled();
+    expect(screen.getByLabelText("Default Spotlight agent")).toHaveValue("librarian");
+    expect(screen.getByRole("button", { name: "Configure WebMCP Tools…" })).toBeEnabled();
+  });
 });

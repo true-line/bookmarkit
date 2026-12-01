@@ -24,6 +24,7 @@ const sectionStyle = {
 export default function AgentsSection({
   profiles = [],
   defaultAgentId,
+  disabled = false,
   onDefaultAgentIdChange,
   onEditAgent,
   onNewAgent,
@@ -49,7 +50,7 @@ export default function AgentsSection({
           type="button"
           intent="secondary"
           data-subdialog-trigger="new-agent"
-          disabled={profiles.length >= MAX_AGENT_PROFILES}
+          disabled={disabled || profiles.length >= MAX_AGENT_PROFILES}
           onClick={onNewAgent}
         >
           {t("agentsUi.newAgent")}
@@ -64,6 +65,7 @@ export default function AgentsSection({
           id="default-agent-select"
           className="ui-input"
           value={selectedDefault}
+          disabled={disabled}
           onChange={(e) => onDefaultAgentIdChange?.(e.target.value)}
           aria-describedby="default-agent-select-hint"
         >
@@ -110,6 +112,7 @@ export default function AgentsSection({
                 intent="secondary"
                 data-subdialog-trigger={`edit-agent:${profile.id}`}
                 aria-label={t("agentsUi.editAria", { name: profile.name })}
+                disabled={disabled}
                 onClick={() => onEditAgent?.(profile)}
               >
                 {t("agentsUi.edit")}

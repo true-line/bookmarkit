@@ -22,6 +22,7 @@ function resolveStatusText({ webMcpAvailable, webMcpEnabled, registeredToolCount
 export default function ToolingSection({
   webMcpEnabled = false,
   webMcpAvailable = false,
+  disabled = false,
   registeredToolCount = 0,
   onToggleEnabled,
   onConfigure,
@@ -77,7 +78,7 @@ export default function ToolingSection({
           type="button"
           intent="secondary"
           data-subdialog-trigger="configure-webmcp"
-          disabled={!webMcpAvailable || !webMcpEnabled}
+          disabled={disabled || !webMcpAvailable || !webMcpEnabled}
           onClick={onConfigure}
         >
           {t("toolingUi.configureButton")}

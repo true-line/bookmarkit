@@ -268,6 +268,7 @@ const OptionsModal = ({
   webMcpAvailable = false,
   onWebMcpEnabledChange,
   // #400: Built-in & custom agents + granular WebMCP tooling props.
+  agentConfigLoaded = true,
   agentProfiles = DEFAULT_AGENT_CONFIG.profiles,
   defaultAgentId = DEFAULT_AGENT_ID,
   onDefaultAgentIdChange,
@@ -425,7 +426,9 @@ const OptionsModal = ({
     onEffectsChange?.(draft.effects);
     onRemoteFaviconsChange?.(draft.remoteFavicons);
     onWebMcpEnabledChange?.(draft.webMcpEnabled);
-    onDefaultAgentIdChange?.(normalizedDefaultAgentId);
+    if (agentConfigLoaded && dirtyKeys.current.has("defaultAgentId")) {
+      onDefaultAgentIdChange?.(normalizedDefaultAgentId);
+    }
     onClose?.();
   };
 
@@ -1012,12 +1015,15 @@ const OptionsModal = ({
       <AgentsSection
         profiles={agentProfiles}
         defaultAgentId={normalizedDefaultAgentId}
+        disabled={!agentConfigLoaded}
         onDefaultAgentIdChange={(nextId) => patchDraft({ defaultAgentId: nextId })}
         onEditAgent={(profile) => {
+          if (!agentConfigLoaded) return;
           pendingTriggerFocusRef.current = `edit-agent:${profile.id}`;
           setEditingAgentTarget({ isNew: false, profile });
         }}
         onNewAgent={() => {
+          if (!agentConfigLoaded) return;
           pendingTriggerFocusRef.current = "new-agent";
           setEditingAgentTarget({ isNew: true, profile: null });
         }}
@@ -1025,9 +1031,11 @@ const OptionsModal = ({
       <ToolingSection
         webMcpEnabled={draft.webMcpEnabled}
         webMcpAvailable={webMcpAvailable}
+        disabled={!agentConfigLoaded}
         registeredToolCount={webMcpRegisteredCount}
         onToggleEnabled={(checked) => patchDraft({ webMcpEnabled: checked })}
         onConfigure={() => {
+          if (!agentConfigLoaded) return;
           pendingTriggerFocusRef.current = "configure-webmcp";
           setWebMcpConfigOpen(true);
         }}

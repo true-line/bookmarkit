@@ -3,11 +3,36 @@
 // duplicates credentials or refetches unnecessarily. Safe for entry chunks
 // because `./index.js` keeps `ai-vendor` strictly behind dynamic imports.
 
-import { createLLM, isProviderReady, resolveProviderOptions } from "./index.js";
+import { LLM_PROVIDERS, createLLM, isProviderReady, resolveProviderOptions } from "./index.js";
 
 export const MODELS_CACHE_TTL = 5 * 60 * 1000;
 
 const cache = Object.create(null);
+
+function stripEmptyOptions(options = {}) {
+  return Object.fromEntries(
+    Object.entries(options || {}).filter(([, value]) => value !== "" && value != null)
+  );
+}
+
+/**
+ * Resolve stored options for a provider without leaking global build-time
+ * `__llm_options__` credentials across provider boundaries (#400).
+ *
+ * @param {string} provider
+ * @param {object} [rawOptions]
+ * @returns {object}
+ */
+export function resolveScopedProviderOptions(provider, rawOptions = {}) {
+  const buildProvider = (
+    (typeof __llm_provider__ !== "undefined" && __llm_provider__) ||
+    LLM_PROVIDERS.GEMINI
+  ).toLowerCase();
+  const normalized = String(provider ?? "").toLowerCase();
+  return normalized && normalized === buildProvider
+    ? resolveProviderOptions(rawOptions)
+    : stripEmptyOptions(rawOptions);
+}
 
 export function probeConfigKey(provider, options = {}) {
   return `${provider || ""}|${options.apiKey || ""}|${options.baseUrl || ""}`;
@@ -46,7 +71,7 @@ export function clearModelsCache() {
  * @returns {Promise<{ models: string[], skipped: boolean }>}
  */
 export async function fetchCachedModels(provider, rawOptions = {}, { forceRefresh = false } = {}) {
-  const effective = resolveProviderOptions(rawOptions);
+  const effective = resolveScopedProviderOptions(provider, rawOptions);
   if (!provider || !isProviderReady(provider, effective)) {
     return { models: [], skipped: true };
   }

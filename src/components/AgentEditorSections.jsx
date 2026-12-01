@@ -3,8 +3,12 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Typography } from "../design-system/index.js";
-import { LLM_PROVIDERS, isProviderReady, resolveProviderOptions } from "../llm/index.js";
-import { fetchCachedModels, getCachedModels } from "../llm/modelsCache.js";
+import { LLM_PROVIDERS, isProviderReady } from "../llm/index.js";
+import {
+  fetchCachedModels,
+  getCachedModels,
+  resolveScopedProviderOptions,
+} from "../llm/modelsCache.js";
 import { KNOWN_PROVIDER_IDS, MAX_AGENT_STEPS, MIN_AGENT_STEPS } from "../tools/agentProfiles.js";
 import { MAX_UI_CUSTOM_INSTRUCTIONS, clampAgentSteps } from "../utils/toolingUi.js";
 
@@ -37,7 +41,7 @@ export function ModelRoutingFields({
     providerOverride === defaultProvider && defaultProviderOptions
       ? defaultProviderOptions
       : allProviderOptions?.[providerOverride] || {};
-  const effective = resolveProviderOptions(providerRawOptions);
+  const effective = resolveScopedProviderOptions(providerOverride, providerRawOptions);
   const ready = isProviderReady(providerOverride, effective);
   const [models, setModels] = useState(() =>
     ready ? getCachedModels(providerOverride, effective) || [] : []

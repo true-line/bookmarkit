@@ -2042,6 +2042,7 @@ const BookmarkApp = () => {
             webMcpEnabled={webMcpEnabled}
             webMcpAvailable={webMcpAvailable}
             onWebMcpEnabledChange={setWebMcpEnabled}
+            agentConfigLoaded={agentConfig.isLoaded}
             agentProfiles={agentConfig.profiles}
             defaultAgentId={agentConfig.defaultAgentId}
             onDefaultAgentIdChange={agentConfig.setDefaultAgentId}
