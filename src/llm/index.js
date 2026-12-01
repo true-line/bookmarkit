@@ -62,6 +62,18 @@ export const MODEL_NOT_SELECTED =
   "No model is selected for this provider. Open Options and choose one from the list, or type its id.";
 
 /**
+ * Whether a provider requires an API key before requests can succeed.
+ * Local providers (`ollama`, `lmstudio`) run without a key by default.
+ *
+ * @param {string} provider
+ * @returns {boolean}
+ */
+export function requiresApiKey(provider) {
+  const p = (provider || "").toString().toLowerCase();
+  return KEY_REQUIRED.has(p);
+}
+
+/**
  * Whether this provider can actually be asked something.
  *
  * A provider name alone is not consent: `gemini` is the default before anything
@@ -77,7 +89,7 @@ export const MODEL_NOT_SELECTED =
 export function isProviderReady(provider, options = {}) {
   const p = (provider || "").toString().toLowerCase();
   if (!p) return false;
-  if (!KEY_REQUIRED.has(p)) return true;
+  if (!requiresApiKey(p)) return true;
   return String(options?.apiKey ?? "").trim().length > 0;
 }
 

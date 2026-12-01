@@ -33,6 +33,7 @@ describe("tools/agentProfiles (#398)", () => {
     }
 
     const researcher = BUILTIN_AGENT_PROFILES.find((p) => p.id === "researcher");
+    expect(researcher.enabledToolsets).toEqual(["collection.read", "maintenance.health"]);
     const researcherTools = defaultRegistry.resolveTools({
       surface: SURFACES.BUILTIN,
       enabledToolsets: researcher.enabledToolsets,
@@ -40,6 +41,9 @@ describe("tools/agentProfiles (#398)", () => {
       writePolicy: researcher.writePolicy,
     });
     expect(researcherTools.every((t) => t.risk === RISK_TIERS.READ)).toBe(true);
+    expect(new Set(researcherTools.map((t) => t.toolset))).toEqual(
+      new Set(researcher.enabledToolsets)
+    );
     expect(researcherTools.map((t) => t.name)).toContain("digest_generate");
     expect(researcherTools.map((t) => t.name)).not.toContain("duplicates_find");
     expect(researcherTools.map((t) => t.name)).not.toContain("bookmarks_create");

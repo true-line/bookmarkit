@@ -4,45 +4,13 @@
 // points (`scripts/check-chunk-laziness.mjs`).
 
 import { ERROR_CODES } from "../tools/schema.js";
-import { contained } from "./containment.js";
+import { MAX_TOTAL_CONTAINED_CHARS, containToolResult, wrapUntrustedText } from "./containment.js";
+
+export { MAX_TOTAL_CONTAINED_CHARS, containToolResult, wrapUntrustedText };
 
 export const AGENT_TIMEOUT_MS = 60000;
 export const MIN_AGENT_STEPS = 1;
 export const MAX_AGENT_STEPS = 12;
-export const MAX_TOTAL_CONTAINED_CHARS = 24000;
-
-const MAX_CONTAINED_TEXT_LENGTH = 4000;
-const MAX_CONTAINMENT_DEPTH = 16;
-
-// Fail-closed containment (#398 review): every string leaf and non-identifier key
-// is wrapped in `<bookmark_data>` by default unless explicitly on this minimal
-// safe structural/token allowlist.
-const SAFE_LITERAL_KEYS = new Set([
-  "code",
-  "source",
-  "status",
-  "mode",
-  "scope",
-  "type",
-  "viewMode",
-  "destination",
-  "sortBy",
-  "order",
-  "target",
-  "activeSmartView",
-  "activeSavedViewId",
-  "openSurface",
-  "urlStatus",
-]);
-
-const ID_KEYS = new Set(["id", "keepId", "dropId"]);
-const ID_ARRAY_KEYS = new Set(["ids", "selectedIds", "unknownIds"]);
-const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
-const SAFE_TOKEN_RE = /^[A-Za-z0-9_.:-]{1,40}$/u;
-const SAFE_ID_TOKEN_RE = /^[A-Za-z0-9._:-]{1,64}$/u;
-const SAFE_OBJECT_KEY_RE = /^[a-zA-Z_][a-zA-Z0-9_-]{0,40}$/u;
-const DELIMITER_WITH_ATTRS_RE = /<\s*\/?\s*bookmark_data(?:\s[^>]*)?>/giu;
 
 const TOOL_UNSUPPORTED_RE =
   /does not support (?:tools|function[_ ]?calling)|(?:tools?|function[_ ]?calling|tool[_ ]?use|tool[_ ]?choice) (?:is|are) not supported|tool[_ ]?calling[^.\n]*not supported|function[_ ]?calling[^.\n]*not supported|unknown parameter[^.\n]*tools|unsupported[^.\n]*tool/iu;
@@ -61,110 +29,6 @@ function makeAbortError() {
 
 function isAbortError(error, signal) {
   return Boolean(signal?.aborted || error?.name === "AbortError");
-}
-
-function neutralizeDelimiters(text) {
-  return contained(text, "bookmark_data").replace(DELIMITER_WITH_ATTRS_RE, (match) =>
-    match.replace(/</gu, "&lt;").replace(/>/gu, "&gt;")
-  );
-}
-
-/**
- * Truncate, neutralize delimiter escapes (including attribute variants), and
- * wrap untrusted text for LLM consumption.
- *
- * @param {unknown} value
- * @param {{ remaining: number }} [budget]
- * @returns {string}
- */
-export function wrapUntrustedText(value, budget) {
-  if (budget && budget.remaining <= 0) return "[truncated]";
-  const raw = String(value ?? "");
-  const limit = budget
-    ? Math.min(MAX_CONTAINED_TEXT_LENGTH, Math.max(1, budget.remaining))
-    : MAX_CONTAINED_TEXT_LENGTH;
-  const bounded = raw.length > limit ? `${raw.slice(0, limit)}…` : raw;
-  const wrapped = `<bookmark_data>${neutralizeDelimiters(bounded)}</bookmark_data>`;
-  if (budget) budget.remaining -= wrapped.length;
-  return wrapped;
-}
-
-function isSafeUnwrappedLeaf({ key, value, inIdArray }) {
-  if (typeof value !== "string") return false;
-  if (inIdArray || ID_KEYS.has(key)) return SAFE_ID_TOKEN_RE.test(value);
-  if (SAFE_LITERAL_KEYS.has(key)) return SAFE_TOKEN_RE.test(value);
-  return false;
-}
-
-function containArray(items, ctx) {
-  const out = [];
-  for (const item of items) {
-    if (ctx.budget.remaining <= 0) {
-      out.push("… (truncated)");
-      break;
-    }
-    out.push(containValue(item, { ...ctx, depth: ctx.depth + 1 }));
-  }
-  return out;
-}
-
-function containObject(obj, ctx) {
-  const out = {};
-  for (const [key, entry] of Object.entries(obj)) {
-    if (UNSAFE_OBJECT_KEYS.has(key)) continue;
-    if (ctx.budget.remaining <= 0) {
-      out._truncated = true;
-      break;
-    }
-    const safeKey = SAFE_OBJECT_KEY_RE.test(key) ? key : wrapUntrustedText(key, ctx.budget);
-    out[safeKey] = containValue(entry, {
-      key,
-      depth: ctx.depth + 1,
-      inIdArray: ID_ARRAY_KEYS.has(key),
-      budget: ctx.budget,
-    });
-  }
-  return out;
-}
-
-function containValue(value, ctx) {
-  if (typeof value === "string") {
-    return isSafeUnwrappedLeaf({ key: ctx.key, value, inIdArray: ctx.inIdArray })
-      ? value
-      : wrapUntrustedText(value, ctx.budget);
-  }
-  if (!value || typeof value !== "object") return value;
-  if (ctx.depth >= MAX_CONTAINMENT_DEPTH || ctx.budget.remaining <= 0) return "[truncated]";
-  if (Array.isArray(value)) return containArray(value, ctx);
-  return containObject(value, ctx);
-}
-
-/**
- * Contain tool outputs fail-closed: wrap all untrusted strings (including
- * `data` fields, unlisted keys, non-identifier object keys, malformed IDs,
- * and `error.message`) in `<bookmark_data>...</bookmark_data>` within a fixed
- * total size budget before returning to the LLM loop.
- *
- * @param {object} result
- * @returns {object}
- */
-export function containToolResult(result) {
-  if (!result || typeof result !== "object") return result;
-  const budget = { remaining: MAX_TOTAL_CONTAINED_CHARS };
-  const next = { ok: Boolean(result.ok) };
-  if (Object.prototype.hasOwnProperty.call(result, "data")) {
-    next.data = containValue(result.data, { key: "data", depth: 0, inIdArray: false, budget });
-  }
-  if (result.error && typeof result.error === "object") {
-    next.error = {
-      ...(SAFE_TOKEN_RE.test(String(result.error.code ?? "")) ? { code: result.error.code } : {}),
-      ...(result.error.message !== undefined
-        ? { message: wrapUntrustedText(result.error.message, budget) }
-        : {}),
-      retryable: Boolean(result.error.retryable),
-    };
-  }
-  return next;
 }
 
 /**

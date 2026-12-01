@@ -87,7 +87,7 @@ const RAW_BUILTIN_PROFILES = [
     enabled: true,
     providerOverride: null,
     modelOverride: null,
-    enabledToolsets: ["collection.read", "ui.navigation", "maintenance.health"],
+    enabledToolsets: ["collection.read", "maintenance.health"],
     disabledTools: [
       "duplicates_find",
       "links_sweep_control",

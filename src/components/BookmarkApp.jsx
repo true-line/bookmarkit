@@ -38,7 +38,11 @@ import { effectsEnabled, setEffectsEnabled } from "../utils/effects.js";
 import { listViewMode, setListViewMode } from "../utils/listView.js";
 import { readImportedBookmarks } from "../utils/importedBookmarks.js";
 import { useAgentConfig } from "../hooks/useAgentConfig.js";
-import { resolveEffectiveAgentLlm, useAgentEngine } from "../hooks/useAgentEngine.js";
+import {
+  canRunWhileLocked,
+  resolveEffectiveAgentLlm,
+  useAgentEngine,
+} from "../hooks/useAgentEngine.js";
 import { useBookmarkSelection, keepsSelectionProps } from "../hooks/useBookmarkSelection.js";
 import { useBookmarkStore } from "../hooks/useBookmarkStore.js";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts.js";
@@ -1291,7 +1295,11 @@ const BookmarkApp = () => {
   const isAgentConfigured = isSearchEnabled(
     effectiveAgentProvider,
     effectiveAgentOptions,
-    encryption.locked
+    encryption.locked &&
+      !canRunWhileLocked({
+        effectiveProvider: effectiveAgentProvider,
+        effectiveOptions: effectiveAgentOptions,
+      })
   );
   // #340 (review): the gate toast answers a press, and it yields the moment
   // its answer stops being true — a provider configured while the notice is

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getMessages } from "../i18n/index.js";
 import { classifyLLMError } from "../llm/errors.js";
-import { createLLM, LLM_PROVIDERS, resolveProviderOptions } from "../llm/index.js";
+import { createLLM, LLM_PROVIDERS, requiresApiKey, resolveProviderOptions } from "../llm/index.js";
 import { buildAgentSystemPrompt, DEFAULT_AGENT_PROFILE } from "../tools/agentProfiles.js";
 import { defaultRegistry } from "../tools/registry.js";
 import { ERROR_CODES, SURFACES, errorResult } from "../tools/schema.js";
@@ -15,15 +15,24 @@ import { ERROR_CODES, SURFACES, errorResult } from "../tools/schema.js";
 export const MIN_CALL_GAP_MS = 500;
 
 function pickBaseOptions({ effectiveProvider, provider, providerOptions, allProviderOptions }) {
-  if (effectiveProvider === provider && providerOptions) return providerOptions;
+  const normalizedEffective = String(effectiveProvider ?? "").toLowerCase();
+  const normalizedProvider = String(provider ?? "").toLowerCase();
+  if (normalizedEffective && normalizedEffective === normalizedProvider && providerOptions) {
+    return providerOptions;
+  }
   if (allProviderOptions && typeof allProviderOptions === "object") {
-    return allProviderOptions[effectiveProvider] ?? {};
+    return allProviderOptions[normalizedEffective] ?? allProviderOptions[effectiveProvider] ?? {};
   }
   return {};
 }
 
+function stripEmptyOptions(options = {}) {
+  return Object.fromEntries(Object.entries(options || {}).filter(([, v]) => v !== "" && v != null));
+}
+
 /**
  * Resolve effective provider id & merged provider options for a profile.
+ * Never merges global build-time `__llm_options__` across provider boundaries.
  *
  * @param {object} params
  * @returns {{ effectiveProvider: string, effectiveOptions: object }}
@@ -34,9 +43,13 @@ export function resolveEffectiveAgentLlm({
   providerOptions,
   allProviderOptions,
 }) {
-  const buildDefault = typeof __llm_provider__ !== "undefined" ? __llm_provider__ : "";
-  const effectiveProvider =
-    agentProfile?.providerOverride || provider || buildDefault || LLM_PROVIDERS.GEMINI;
+  const buildProvider = (
+    (typeof __llm_provider__ !== "undefined" && __llm_provider__) ||
+    LLM_PROVIDERS.GEMINI
+  ).toLowerCase();
+  const effectiveProvider = String(
+    agentProfile?.providerOverride || provider || buildProvider
+  ).toLowerCase();
 
   const baseOptions = pickBaseOptions({
     effectiveProvider,
@@ -49,10 +62,29 @@ export function resolveEffectiveAgentLlm({
     ? { ...baseOptions, model: agentProfile.modelOverride }
     : baseOptions;
 
+  const matchesBuildProvider = effectiveProvider.toLowerCase() === buildProvider;
+
   return {
     effectiveProvider,
-    effectiveOptions: resolveProviderOptions(merged),
+    effectiveOptions: matchesBuildProvider
+      ? resolveProviderOptions(merged)
+      : stripEmptyOptions(merged),
   };
+}
+
+/**
+ * Whether an agent request can run while stored settings are locked.
+ * Only keyless providers that already have an explicit model resolved (e.g.
+ * via `modelOverride`) can bypass the unlock prompt; a locked keyless runtime
+ * provider whose stored model/baseUrl is unreadable still triggers unlock.
+ *
+ * @param {{ effectiveProvider: string, effectiveOptions?: object }} resolved
+ * @returns {boolean}
+ */
+export function canRunWhileLocked({ effectiveProvider, effectiveOptions }) {
+  return (
+    !requiresApiKey(effectiveProvider) && Boolean(String(effectiveOptions?.model ?? "").trim())
+  );
 }
 
 function triggerFallbackSearch(controller, query, isCurrentRun) {
@@ -245,7 +277,14 @@ export function useAgentEngine({
     if (!trimmed) return;
 
     const state = latest.current;
-    if (state.locked) {
+    const profile = state.agentProfile;
+    const { effectiveProvider, effectiveOptions } = resolveEffectiveAgentLlm({
+      agentProfile: profile,
+      provider: state.provider,
+      providerOptions: state.providerOptions,
+      allProviderOptions: state.allProviderOptions,
+    });
+    if (state.locked && !canRunWhileLocked({ effectiveProvider, effectiveOptions })) {
       state.showMessage?.(getMessages()("llmSettings.keyLocked"), "info");
       return;
     }
@@ -260,7 +299,6 @@ export function useAgentEngine({
     const requestId = ++requestIdRef.current;
     const isCurrent = () => requestId === requestIdRef.current;
 
-    const profile = state.agentProfile;
     setIsProcessing(true);
     setLastRun(createInitialRun(trimmed, profile.id));
 

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, act } from "@testing-library/react";
 import { BUILTIN_AGENT_PROFILES } from "../tools/agentProfiles.js";
 import { ERROR_CODES, SURFACES, WRITE_POLICIES, okResult } from "../tools/schema.js";
-import { MIN_CALL_GAP_MS, useAgentEngine } from "./useAgentEngine.js";
+import { MIN_CALL_GAP_MS, resolveEffectiveAgentLlm, useAgentEngine } from "./useAgentEngine.js";
 
 const runAgentMock = vi.fn();
 
@@ -373,5 +373,70 @@ describe("useAgentEngine (#398)", () => {
       expect.stringMatching(/1 earlier step already completed/i),
       "info"
     );
+  });
+
+  it("does not leak build-time __llm_options__ across providers or block keyless runs with an explicit model when locked", async () => {
+    const previousOpts = globalThis.__llm_options__;
+    const previousProvider = globalThis.__llm_provider__;
+    globalThis.__llm_options__ = { apiKey: "sk-build-gemini", model: "gemini-pro" };
+    globalThis.__llm_provider__ = "gemini";
+    try {
+      // Cross-provider runtime switch without an override must still skip build defaults
+      expect(
+        resolveEffectiveAgentLlm({
+          agentProfile: BUILTIN_AGENT_PROFILES[0],
+          provider: "ollama",
+          providerOptions: { model: "llama3.2" },
+        })
+      ).toEqual({
+        effectiveProvider: "ollama",
+        effectiveOptions: { model: "llama3.2" },
+      });
+
+      const showMessage = vi.fn();
+      const ollamaProfile = {
+        ...BUILTIN_AGENT_PROFILES[0],
+        id: "local-override",
+        providerOverride: "ollama",
+        modelOverride: "qwen2.5:7b",
+      };
+
+      const { rerender } = render(
+        <Probe
+          agentProfile={ollamaProfile}
+          controller={makeMockController()}
+          provider="gemini"
+          locked
+          showMessage={showMessage}
+        />
+      );
+
+      await act(async () => engine.run("find bookmarks"));
+      expect(showMessage).not.toHaveBeenCalled();
+      expect(runAgentMock).toHaveBeenCalledTimes(1);
+      expect(runAgentMock.mock.calls[0][1]).toBe("ollama");
+      expect(runAgentMock.mock.calls[0][2]).toEqual({ model: "qwen2.5:7b" });
+
+      // Locked keyless runtime provider with unreadable options (no model) must still prompt unlock
+      rerender(
+        <Probe
+          agentProfile={BUILTIN_AGENT_PROFILES[0]}
+          controller={makeMockController()}
+          provider="ollama"
+          providerOptions={{}}
+          locked
+          showMessage={showMessage}
+        />
+      );
+      laterThanRateLimit();
+      await act(async () => engine.run("find bookmarks"));
+      expect(runAgentMock).toHaveBeenCalledTimes(1);
+      expect(showMessage).toHaveBeenCalledWith(expect.any(String), "info");
+    } finally {
+      if (previousOpts === undefined) delete globalThis.__llm_options__;
+      else globalThis.__llm_options__ = previousOpts;
+      if (previousProvider === undefined) delete globalThis.__llm_provider__;
+      else globalThis.__llm_provider__ = previousProvider;
+    }
   });
 });
