@@ -291,4 +291,88 @@ describe("useWebMcpTools (#212, #395)", () => {
     expect(staged.ok).toBe(true);
     expect(controller.stageImport).toHaveBeenCalledTimes(1);
   });
+
+  it("forwards Phase 2B maintenance and settings methods through the WebMCP proxy (#397)", async () => {
+    const mc = installModelContext();
+    let settings = {
+      theme: "default",
+      availableThemes: ["system", "default", "dark"],
+      locale: "en",
+      availableLocales: ["system", "en"],
+      reduceMotion: false,
+      effects: true,
+      remoteFavicons: false,
+      viewMode: "flow",
+      sidebarCollapsed: false,
+      activeStoreType: "local",
+      llm: {
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+        enableTemperature: false,
+        temperature: null,
+        hasApiKey: true,
+        encrypted: false,
+        locked: false,
+      },
+      webMcp: { available: true, enabled: true, registeredToolCount: 10 },
+    };
+    const list = [
+      { id: "1", title: "Public", url: "https://public.example.com", tags: [], urlStatus: "valid" },
+    ];
+    const controller = {
+      getBookmarks: () => list,
+      getDisplayedBookmarks: () => list,
+      getActiveStoreType: () => "local",
+      getUiState: () => ({ selectedIds: ["1"] }),
+      proposeSemanticDuplicates: vi.fn(async () => ({ pairs: [] })),
+      stageDuplicateReview: vi.fn(),
+      sweep: {
+        status: vi.fn(() => ({ running: false, checked: 0, total: 1, checkedTotal: 0 })),
+        start: vi.fn(),
+        stop: vi.fn(),
+      },
+      checkSingleUrl: vi.fn(async () => ({ status: "valid", reason: null, updated: false })),
+      findArchiveSnapshots: vi.fn(async () => ({ rows: [], asked: [] })),
+      fetchPageMetadata: vi.fn(async () => ({ title: "Pub", description: "Desc", text: "Body" })),
+      buildDigest: vi.fn(async () => null),
+      openDigestView: vi.fn(),
+      organizeBookmarks: vi.fn(async () => []),
+      stageChangeReview: vi.fn(),
+      isLlmReady: () => true,
+      getSettings: () => settings,
+      updateAppearanceSettings: vi.fn((patch) => {
+        settings = { ...settings, ...patch };
+      }),
+      updateLlmPreferences: vi.fn((patch) => {
+        settings = { ...settings, llm: { ...settings.llm, ...patch } };
+      }),
+    };
+
+    render(
+      <Probe
+        controller={controller}
+        enabledToolsets={["maintenance.health", "settings.manage"]}
+        writePolicy={WRITE_POLICIES.DIRECT_WITH_UNDO}
+      />
+    );
+    await act(async () => {
+      tools.setWebMcpEnabled(true);
+    });
+    await waitFor(() => expect(mc.registrations.has("settings_llm_update")).toBe(true));
+
+    const run = async (name, args) => mc.registrations.get(name).tool.execute(args);
+
+    expect((await run("links_sweep_control", { action: "status" })).ok).toBe(true);
+    expect((await run("links_check_single", { id: "1" })).ok).toBe(true);
+    expect((await run("page_fetch_metadata", { id: "1" })).data.untrusted).toBe(true);
+    expect((await run("digest_generate", { includeAiThemes: false })).ok).toBe(true);
+    expect((await run("settings_get", {})).data.theme).toBe("default");
+    expect((await run("settings_update", { theme: "dark" })).data.theme).toBe("dark");
+    expect((await run("settings_llm_update", { model: "gemini-2.5-pro" })).data.llm.model).toBe(
+      "gemini-2.5-pro"
+    );
+    expect((await run("settings_llm_update", { provider: "openai" })).error.code).toBe(
+      "POLICY_DENIED"
+    );
+  });
 });

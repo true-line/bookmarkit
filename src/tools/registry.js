@@ -7,6 +7,8 @@ import { BOOKMARKS_WRITE_TOOLS } from "./capabilities/bookmarksWrite.js";
 import { COLLECTION_READ_TOOLS } from "./capabilities/collectionRead.js";
 import { FOLDERS_MANAGE_TOOLS } from "./capabilities/foldersManage.js";
 import { IMPORT_EXPORT_TOOLS } from "./capabilities/importExport.js";
+import { MAINTENANCE_HEALTH_TOOLS } from "./capabilities/maintenanceHealth.js";
+import { SETTINGS_MANAGE_TOOLS } from "./capabilities/settingsManage.js";
 import { UI_NAVIGATION_TOOLS } from "./capabilities/uiNavigation.js";
 import { VIEWS_MANAGE_TOOLS } from "./capabilities/viewsManage.js";
 import {
@@ -55,6 +57,20 @@ export const TOOLSET_METADATA = Object.freeze([
     id: "import_export",
     label: "Import & Export",
     description: "Export bounded collections and stage validated imports for user confirmation.",
+    defaultEnabled: { builtin: true, webmcp: false },
+  },
+  {
+    id: "maintenance.health",
+    label: "Maintenance & Health",
+    description:
+      "Find duplicates, control link sweeps, look up Wayback archives, fetch page metadata, build digests, and propose AI organization.",
+    defaultEnabled: { builtin: true, webmcp: false },
+  },
+  {
+    id: "settings.manage",
+    label: "Settings",
+    description:
+      "Inspect and update non-secret UI appearance and model preferences (never secrets or policies).",
     defaultEnabled: { builtin: true, webmcp: false },
   },
 ]);
@@ -181,6 +197,35 @@ export function isRiskPermitted(def, writePolicy = WRITE_POLICIES.READ_ONLY) {
   return false;
 }
 
+function validateExecutionArgs(def, rawArgs) {
+  const rawDeniedPath = findDeniedArgKey(rawArgs);
+  if (rawDeniedPath) {
+    return {
+      error: errorResult(
+        ERROR_CODES.POLICY_DENIED,
+        `Argument "${rawDeniedPath}" is blocked by the security denylist.`
+      ),
+    };
+  }
+  const validation =
+    typeof def.validate === "function"
+      ? def.validate(rawArgs)
+      : validateAgainstSchema(def.inputSchema, rawArgs);
+  if (!validation.valid) {
+    return { error: errorResult(ERROR_CODES.VALIDATION_ERROR, validation.errors.join("; ")) };
+  }
+  const deniedArgPath = findDeniedArgKey(validation.sanitized);
+  if (deniedArgPath) {
+    return {
+      error: errorResult(
+        ERROR_CODES.POLICY_DENIED,
+        `Argument "${deniedArgPath}" is blocked by the security denylist.`
+      ),
+    };
+  }
+  return { sanitized: validation.sanitized };
+}
+
 function clampArgsForPolicy(def, args, writePolicy) {
   if (writePolicy !== WRITE_POLICIES.PROPOSE_ONLY || !def.supportsPropose) return args;
   if (def.risk === RISK_TIERS.DESTRUCTIVE) {
@@ -250,24 +295,10 @@ export function createToolRegistry(initialDefinitions = []) {
       );
     }
 
-    const validation =
-      typeof def.validate === "function"
-        ? def.validate(rawArgs)
-        : validateAgainstSchema(def.inputSchema, rawArgs);
+    const checked = validateExecutionArgs(def, rawArgs);
+    if (checked.error) return checked.error;
 
-    if (!validation.valid) {
-      return errorResult(ERROR_CODES.VALIDATION_ERROR, validation.errors.join("; "));
-    }
-
-    const deniedArgPath = findDeniedArgKey(validation.sanitized);
-    if (deniedArgPath) {
-      return errorResult(
-        ERROR_CODES.POLICY_DENIED,
-        `Argument "${deniedArgPath}" is blocked by the security denylist.`
-      );
-    }
-
-    const effectiveArgs = clampArgsForPolicy(def, validation.sanitized, writePolicy);
+    const effectiveArgs = clampArgsForPolicy(def, checked.sanitized, writePolicy);
     try {
       return await def.execute(effectiveArgs, controller, {
         surface,
@@ -300,6 +331,8 @@ export const BUILTIN_TOOL_DEFINITIONS = [
   ...BOOKMARKS_WRITE_TOOLS,
   ...FOLDERS_MANAGE_TOOLS,
   ...IMPORT_EXPORT_TOOLS,
+  ...MAINTENANCE_HEALTH_TOOLS,
+  ...SETTINGS_MANAGE_TOOLS,
 ];
 
 export const defaultRegistry = createToolRegistry(BUILTIN_TOOL_DEFINITIONS);

@@ -11,6 +11,7 @@ import {
   renameFolderPatches,
 } from "../utils/folderTree.js";
 import { EMPTY_FILTERS } from "../utils/manualFilters.js";
+import { buildMaintenanceMethods, buildSettingsMethods } from "./controllerMaintenanceSettings.js";
 
 const SURFACE_CHECKS = [
   ["wizardOpen", "storageWizard"],
@@ -311,6 +312,8 @@ export function useAppController(params = {}) {
       ...buildReadMethods(latest),
       ...buildUiMethods(latest),
       ...buildWriteMethods(latest),
+      ...buildMaintenanceMethods(latest),
+      ...buildSettingsMethods(latest),
       savedViews: buildSavedViewsMethods(latest),
     }),
     []
