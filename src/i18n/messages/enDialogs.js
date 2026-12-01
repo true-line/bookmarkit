@@ -111,6 +111,7 @@ export const dialogMessages = {
 
   // BookmarkApp
   app: {
+    agentRunning: "Agent is working…",
     alreadyOrganized: "Nothing to change — these bookmarks are already organized.",
     applyFailed: "Failed to apply the changes. Please try again.",
     archiveStop: "Stop ({done}/{total})",

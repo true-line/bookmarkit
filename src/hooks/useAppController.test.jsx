@@ -493,4 +493,26 @@ describe("useAppController (#395)", () => {
       else globalThis.__llm_options__ = previous;
     }
   });
+
+  it("widens matching searchBookmarks steps in lastAction via widenAgentSearch (#398)", () => {
+    let controller;
+    const Probe = ({ props }) => {
+      controller = useAppController(props);
+      return null;
+    };
+    let currentPlan = [{ action: "searchBookmarks", parameters: { searchTerm: "vectors" } }];
+    const setLastAction = vi.fn((updater) => {
+      currentPlan = typeof updater === "function" ? updater(currentPlan) : updater;
+    });
+
+    render(<Probe props={{ lastAction: currentPlan, setLastAction }} />);
+    controller.widenAgentSearch("vectors", ["bm-9", "bm-3"]);
+
+    expect(currentPlan).toEqual([
+      {
+        action: "semanticMatches",
+        parameters: { searchTerm: "vectors", ids: ["bm-9", "bm-3"] },
+      },
+    ]);
+  });
 });

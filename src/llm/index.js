@@ -20,6 +20,7 @@
 // statically (#362).
 
 import { PLAN_JSON_SCHEMA } from "./normalize.js";
+import { runAgentLoop } from "./agentRunner.js";
 
 /**
  * @typedef {Object} LLMProvider
@@ -30,6 +31,8 @@ import { PLAN_JSON_SCHEMA } from "./normalize.js";
  * @property {(prompt: string, signal?: AbortSignal) => Promise<{steps: object[]}>} generatePlan
  *   Generate an agent plan against PLAN_JSON_SCHEMA. Throws when no usable plan
  *   came back; the caller owns normalization and fallback.
+ * @property {(params: object) => Promise<{text: string, steps: object[], aborted: boolean, fallbackUsed: boolean}>} runAgent
+ *   Execute a multi-step tool-calling agent run against the canonical tool catalog.
  * @property {() => Promise<string[]>} listModels
  *   The models the endpoint actually serves. No canned fallbacks: a failed
  *   listing throws, so the UI can show an honest empty state instead of stale
@@ -152,6 +155,194 @@ async function listOpenAICompatibleModels(url, apiKey) {
   return (data?.data || []).map((m) => m?.id).filter(Boolean);
 }
 
+async function listGeminiModelsFor(baseUrl, apiKey) {
+  // Gemini names its models "models/<id>" and marks what each can do; only
+  // ones that can answer a chat request belong in the picker.
+  const host = trimSlash(baseUrl || "https://generativelanguage.googleapis.com");
+  const res = await fetch(`${host}/v1beta/models`, {
+    method: "GET",
+    headers: apiKey ? { "x-goog-api-key": apiKey } : {},
+  });
+  if (!res.ok) throw new Error(`Model list failed with status ${res.status}`);
+  const data = await res.json();
+  return (
+    (data?.models || [])
+      // The marker is required, not assumed: an unlisted model has not said it
+      // can chat, and serving it would put an embedding model in the picker.
+      .filter((m) => m?.supportedGenerationMethods?.includes("generateContent"))
+      .map((m) => String(m?.name || "").replace(/^models\//u, ""))
+      .filter(Boolean)
+  );
+}
+
+async function listLocalServerModels(host, listPath, apiKey, readNames) {
+  // The local servers' discovery stays on each server's own endpoint, because
+  // that is what answers without an API key.
+  const res = await fetch(`${trimSlash(host)}${listPath}`, {
+    method: "GET",
+    headers: listHeaders(apiKey),
+  });
+  if (!res.ok) throw new Error(`Model list failed with status ${res.status}`);
+  return readNames(await res.json()).filter(Boolean);
+}
+
+function buildProviderAdapter(name, options, buildModel, listModels) {
+  const chosenModel = () => requireModel(options?.model);
+  const temp =
+    options?.enableTemperature && typeof options?.temperature === "number"
+      ? options.temperature
+      : undefined;
+
+  return {
+    name,
+    generate: async (prompt, signal) => {
+      // The model guard runs first, so refusing a request costs neither the
+      // vendor chunk nor anything else the lazy load brings.
+      const id = chosenModel();
+      const vendor = await loadVendor();
+      const result = await runGeneration(vendor, {
+        model: buildModel(vendor, id),
+        prompt,
+        signal,
+        temperature: options?.temperature,
+        enableTemperature: options?.enableTemperature,
+      });
+      return result.text;
+    },
+    generatePlan: async (prompt, signal) => {
+      const id = chosenModel();
+      const vendor = await loadVendor();
+      const result = await runGeneration(vendor, {
+        model: buildModel(vendor, id),
+        prompt,
+        signal,
+        temperature: options?.temperature,
+        enableTemperature: options?.enableTemperature,
+        output: vendor.Output.object({
+          schema: vendor.jsonSchema(PLAN_JSON_SCHEMA),
+          name: "AgentPlan",
+          description: "The ordered action steps the application should take.",
+        }),
+      });
+      return result.output;
+    },
+    runAgent: async ({
+      system,
+      prompt,
+      tools = [],
+      executeTool,
+      maxSteps = 6,
+      signal,
+      onStep,
+    } = {}) => {
+      const id = chosenModel();
+      const vendor = await loadVendor();
+      return runAgentLoop({
+        vendor,
+        model: buildModel(vendor, id),
+        system,
+        prompt,
+        tools,
+        executeTool,
+        maxSteps,
+        temperature: temp,
+        signal,
+        onStep,
+      });
+    },
+    listModels,
+  };
+}
+
+const PROVIDER_SPECS = {
+  [LLM_PROVIDERS.OPENAI]: (options, apiKey) => {
+    const base = trimSlash(options?.baseUrl || "https://api.openai.com/v1");
+    // Chat Completions, for two reasons: a configurable endpoint may be an
+    // OpenAI-compatible proxy that only implements that contract, and strict
+    // schema validation cannot express the plan schema's open `parameters`
+    // object — the whitelist, not the schema, is the permission.
+    return buildProviderAdapter(
+      LLM_PROVIDERS.OPENAI,
+      options,
+      (vendor, id) =>
+        vendor
+          .createOpenAI({ ...(apiKey ? { apiKey } : {}), baseURL: base })
+          .chat(id, { strictJsonSchema: false }),
+      () => listOpenAICompatibleModels(`${base}/models`, apiKey)
+    );
+  },
+  [LLM_PROVIDERS.GROK]: (options, apiKey) => {
+    const base = trimSlash(options?.baseUrl || "https://api.x.ai/v1");
+    // Grok is addressed on the Chat Completions contract its API is served
+    // through, via the compatible provider — the xAI SDK's only language
+    // model posts to /responses with schema validation that the open
+    // `parameters` object cannot satisfy.
+    return buildProviderAdapter(
+      LLM_PROVIDERS.GROK,
+      options,
+      (vendor, id) =>
+        vendor.createOpenAICompatible({
+          name: LLM_PROVIDERS.GROK,
+          baseURL: base,
+          ...(apiKey ? { apiKey } : {}),
+        })(id),
+      () => listOpenAICompatibleModels(`${base}/models`, apiKey)
+    );
+  },
+  [LLM_PROVIDERS.OLLAMA]: (options, apiKey) => {
+    const host = trimSlash(options?.baseUrl || "http://localhost:11434");
+    // The local servers take the OpenAI-compatible chat path, and both
+    // implement JSON-schema response formats — this is what actually puts
+    // PLAN_JSON_SCHEMA in front of the model instead of bare JSON mode.
+    return buildProviderAdapter(
+      LLM_PROVIDERS.OLLAMA,
+      options,
+      (vendor, id) =>
+        vendor.createOpenAICompatible({
+          name: LLM_PROVIDERS.OLLAMA,
+          baseURL: `${host}/v1`,
+          supportsStructuredOutputs: true,
+          ...(apiKey ? { apiKey } : {}),
+        })(id),
+      () =>
+        listLocalServerModels(host, "/api/tags", apiKey, (data) =>
+          (data?.models || []).map((m) => m?.model || m?.name)
+        )
+    );
+  },
+  [LLM_PROVIDERS.LMSTUDIO]: (options, apiKey) => {
+    const host = trimSlash(options?.baseUrl || "http://localhost:1234");
+    return buildProviderAdapter(
+      LLM_PROVIDERS.LMSTUDIO,
+      options,
+      (vendor, id) =>
+        vendor.createOpenAICompatible({
+          name: LLM_PROVIDERS.LMSTUDIO,
+          baseURL: `${host}/v1`,
+          supportsStructuredOutputs: true,
+          ...(apiKey ? { apiKey } : {}),
+        })(id),
+      () =>
+        listLocalServerModels(host, "/v1/models", apiKey, (data) =>
+          (data?.data || []).map((m) => m?.id)
+        )
+    );
+  },
+  [LLM_PROVIDERS.GEMINI]: (options, apiKey) => {
+    const host = trimSlash(options?.baseUrl || "https://generativelanguage.googleapis.com");
+    return buildProviderAdapter(
+      LLM_PROVIDERS.GEMINI,
+      options,
+      (vendor, id) =>
+        vendor.createGoogleGenerativeAI({
+          ...(apiKey ? { apiKey } : {}),
+          baseURL: `${host}/v1beta`,
+        })(id),
+      () => listGeminiModelsFor(host, apiKey)
+    );
+  },
+};
+
 /**
  * The one generation path: plain text, or a plan when an output schema is
  * given. It receives the loaded vendor, so no provider builder holds a static
@@ -185,167 +376,7 @@ async function runGeneration(
  */
 export function createLLM(provider = LLM_PROVIDERS.GEMINI, options = {}) {
   const p = (provider || "").toString().toLowerCase();
-
   const apiKey = options?.apiKey || "";
-  const model = () => requireModel(options?.model);
-
-  // Gemini names its models "models/<id>" and marks what each can do; only
-  // ones that can answer a chat request belong in the picker.
-  const listGeminiModels = async () => {
-    const host = trimSlash(options?.baseUrl || "https://generativelanguage.googleapis.com");
-    const res = await fetch(`${host}/v1beta/models`, {
-      method: "GET",
-      headers: apiKey ? { "x-goog-api-key": apiKey } : {},
-    });
-    if (!res.ok) throw new Error(`Model list failed with status ${res.status}`);
-    const data = await res.json();
-    return (
-      (data?.models || [])
-        // The marker is required, not assumed: an unlisted model has not said it
-        // can chat, and serving it would put an embedding model in the picker.
-        .filter((m) => m?.supportedGenerationMethods?.includes("generateContent"))
-        .map((m) => String(m?.name || "").replace(/^models\//u, ""))
-        .filter(Boolean)
-    );
-  };
-
-  // The local servers' discovery stays on each server's own endpoint, because
-  // that is what answers without an API key.
-  const listLocalModels = (host, listPath, readNames) => async () => {
-    const res = await fetch(`${trimSlash(host)}${listPath}`, {
-      method: "GET",
-      headers: listHeaders(apiKey),
-    });
-    if (!res.ok) throw new Error(`Model list failed with status ${res.status}`);
-    return readNames(await res.json()).filter(Boolean);
-  };
-
-  const listRemoteModels = (base) => () =>
-    listOpenAICompatibleModels(`${trimSlash(base)}/models`, apiKey);
-
-  const generateWith = (buildModel) => async (prompt, signal) => {
-    // The model guard runs first, so refusing a request costs neither the
-    // vendor chunk nor anything else the lazy load brings.
-    const id = model();
-    const vendor = await loadVendor();
-    const result = await runGeneration(vendor, {
-      model: buildModel(vendor, id),
-      prompt,
-      signal,
-      temperature: options?.temperature,
-      enableTemperature: options?.enableTemperature,
-    });
-    return result.text;
-  };
-
-  const generatePlanWith = (buildModel) => async (prompt, signal) => {
-    const id = model();
-    const vendor = await loadVendor();
-    const result = await runGeneration(vendor, {
-      model: buildModel(vendor, id),
-      prompt,
-      signal,
-      temperature: options?.temperature,
-      enableTemperature: options?.enableTemperature,
-      output: vendor.Output.object({
-        schema: vendor.jsonSchema(PLAN_JSON_SCHEMA),
-        name: "AgentPlan",
-        description: "The ordered action steps the application should take.",
-      }),
-    });
-    return result.output;
-  };
-
-  switch (p) {
-    case LLM_PROVIDERS.OPENAI: {
-      const base = trimSlash(options?.baseUrl || "https://api.openai.com/v1");
-      // Chat Completions, for two reasons: a configurable endpoint may be an
-      // OpenAI-compatible proxy that only implements that contract, and strict
-      // schema validation cannot express the plan schema's open `parameters`
-      // object — the whitelist, not the schema, is the permission.
-      const buildModel = (vendor, id) =>
-        vendor
-          .createOpenAI({ ...(apiKey ? { apiKey } : {}), baseURL: base })
-          .chat(id, { strictJsonSchema: false });
-      return {
-        name: p,
-        generate: generateWith(buildModel),
-        generatePlan: generatePlanWith(buildModel),
-        listModels: listRemoteModels(base),
-      };
-    }
-    case LLM_PROVIDERS.GROK: {
-      const base = trimSlash(options?.baseUrl || "https://api.x.ai/v1");
-      // Grok is addressed on the Chat Completions contract its API is served
-      // through, via the compatible provider — the xAI SDK's only language
-      // model posts to /responses with schema validation that the open
-      // `parameters` object cannot satisfy.
-      const buildModel = (vendor, id) =>
-        vendor.createOpenAICompatible({
-          name: p,
-          baseURL: base,
-          ...(apiKey ? { apiKey } : {}),
-        })(id);
-      return {
-        name: p,
-        generate: generateWith(buildModel),
-        generatePlan: generatePlanWith(buildModel),
-        listModels: listRemoteModels(base),
-      };
-    }
-    case LLM_PROVIDERS.OLLAMA: {
-      const host = trimSlash(options?.baseUrl || "http://localhost:11434");
-      // The local servers take the OpenAI-compatible chat path, and both
-      // implement JSON-schema response formats — this is what actually puts
-      // PLAN_JSON_SCHEMA in front of the model instead of bare JSON mode.
-      const buildModel = (vendor, id) =>
-        vendor.createOpenAICompatible({
-          name: p,
-          baseURL: `${host}/v1`,
-          supportsStructuredOutputs: true,
-          ...(apiKey ? { apiKey } : {}),
-        })(id);
-      return {
-        name: p,
-        generate: generateWith(buildModel),
-        generatePlan: generatePlanWith(buildModel),
-        listModels: listLocalModels(host, "/api/tags", (data) =>
-          (data?.models || []).map((m) => m?.model || m?.name)
-        ),
-      };
-    }
-    case LLM_PROVIDERS.LMSTUDIO: {
-      const host = trimSlash(options?.baseUrl || "http://localhost:1234");
-      const buildModel = (vendor, id) =>
-        vendor.createOpenAICompatible({
-          name: p,
-          baseURL: `${host}/v1`,
-          supportsStructuredOutputs: true,
-          ...(apiKey ? { apiKey } : {}),
-        })(id);
-      return {
-        name: p,
-        generate: generateWith(buildModel),
-        generatePlan: generatePlanWith(buildModel),
-        listModels: listLocalModels(host, "/v1/models", (data) =>
-          (data?.data || []).map((m) => m?.id)
-        ),
-      };
-    }
-    case LLM_PROVIDERS.GEMINI:
-    default: {
-      const host = trimSlash(options?.baseUrl || "https://generativelanguage.googleapis.com");
-      const buildModel = (vendor, id) =>
-        vendor.createGoogleGenerativeAI({
-          ...(apiKey ? { apiKey } : {}),
-          baseURL: `${host}/v1beta`,
-        })(id);
-      return {
-        name: LLM_PROVIDERS.GEMINI,
-        generate: generateWith(buildModel),
-        generatePlan: generatePlanWith(buildModel),
-        listModels: listGeminiModels,
-      };
-    }
-  }
+  const spec = PROVIDER_SPECS[p] ?? PROVIDER_SPECS[LLM_PROVIDERS.GEMINI];
+  return spec(options, apiKey);
 }

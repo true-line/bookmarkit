@@ -98,9 +98,52 @@ describe("createLLM generation (#224)", () => {
     const vendorLoads = vendorState.loads;
     await expect(llm.generate("hi")).rejects.toThrow(MODEL_NOT_SELECTED);
     await expect(llm.generatePlan("hi")).rejects.toThrow(MODEL_NOT_SELECTED);
+    await expect(llm.runAgent({ prompt: "hi" })).rejects.toThrow(MODEL_NOT_SELECTED);
     expect(generateText).not.toHaveBeenCalled();
     // The refusal is local: the lazy vendor chunk is not fetched for it.
     expect(vendorState.loads).toBe(vendorLoads);
+  });
+
+  it("bridges tools and stopWhen into generateText via runAgent (#398)", async () => {
+    generateText.mockImplementation(async ({ tools }) => {
+      await tools.bookmarks_search.execute({ query: "react" });
+      return { text: "All set" };
+    });
+    const llm = createLLM("openai", {
+      apiKey: "k",
+      model: "m",
+      temperature: 0.2,
+      enableTemperature: true,
+    });
+    const controller = new AbortController();
+    const executeTool = vi.fn(async () => ({ ok: true, data: { items: [], total: 0 } }));
+
+    const result = await llm.runAgent({
+      system: "Be concise.",
+      prompt: "Find react bookmarks",
+      tools: [
+        {
+          name: "bookmarks_search",
+          description: "Search bookmarks",
+          inputSchema: { type: "object", properties: { query: { type: "string" } } },
+        },
+      ],
+      executeTool,
+      maxSteps: 4,
+      signal: controller.signal,
+    });
+
+    expect(result.text).toBe("All set");
+    expect(result.aborted).toBe(false);
+    expect(result.fallbackUsed).toBe(false);
+    expect(result.steps).toHaveLength(1);
+    const callOpts = generateText.mock.calls[0][0];
+    expect(callOpts.system).toBe("Be concise.");
+    expect(callOpts.abortSignal).toBe(controller.signal);
+    expect(callOpts.temperature).toBe(0.2);
+    expect(callOpts.tools.bookmarks_search).toBeDefined();
+    expect(typeof callOpts.stopWhen).toBe("function");
+    expect(executeTool).toHaveBeenCalledWith("bookmarks_search", { query: "react" });
   });
 
   it("sends the prompt through the SDK and reads the text back", async () => {
