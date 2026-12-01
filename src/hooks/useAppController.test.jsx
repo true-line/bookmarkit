@@ -439,4 +439,58 @@ describe("useAppController (#395)", () => {
     await controller.checkSingleUrl("https://a.test", { id: "1", urlStatus: "invalid" });
     expect(controller.getBookmarks()[0].urlStatus).toBe("valid");
   });
+
+  it("merges build-time __llm_options__ defaults into getSettings().llm and projects target providers", () => {
+    let controller;
+    const Probe = ({ props }) => {
+      controller = useAppController(props);
+      return null;
+    };
+
+    const previous = globalThis.__llm_options__;
+    globalThis.__llm_options__ = {
+      apiKey: "sk-build-secret",
+      baseUrl: "https://build.example/v1",
+      model: "gemini-2.5-pro",
+      enableTemperature: true,
+      temperature: 0.25,
+    };
+
+    try {
+      render(
+        <Probe
+          props={{
+            runtimeProvider: "gemini",
+            providerOptions: {},
+            providerOptionsMap: {
+              openai: { model: "o3-mini" },
+            },
+            encryption: { encrypted: false, locked: false },
+          }}
+        />
+      );
+
+      const settings = controller.getSettings();
+      expect(settings.llm).toEqual({
+        provider: "gemini",
+        model: "gemini-2.5-pro",
+        enableTemperature: true,
+        temperature: 0.25,
+        hasApiKey: true,
+        encrypted: false,
+        locked: false,
+      });
+      expect(JSON.stringify(settings)).not.toContain("sk-build-secret");
+      expect(JSON.stringify(settings)).not.toContain("build.example");
+
+      expect(controller.getLlmProviderSummary("openai")).toMatchObject({
+        provider: "openai",
+        model: "o3-mini",
+      });
+      expect(controller.getSettings().llm.provider).toBe("gemini");
+    } finally {
+      if (previous === undefined) delete globalThis.__llm_options__;
+      else globalThis.__llm_options__ = previous;
+    }
+  });
 });

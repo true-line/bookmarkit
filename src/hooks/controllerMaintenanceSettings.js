@@ -1,5 +1,6 @@
 // Maintenance and non-secret settings controller builders extracted from useAppController.js.
 
+import { resolveProviderOptions } from "../llm/index.js";
 import { VIEW_MODES } from "../utils/listView.js";
 
 function applyPatchesToBookmarks(bookmarks = [], patches = []) {
@@ -74,16 +75,22 @@ export function buildMaintenanceMethods(latest) {
   };
 }
 
-function projectLlmSettings(s) {
-  const provider = s.runtimeProvider ?? "gemini";
-  const activeOpts = (s.providerOptionsMap?.[provider] ?? s.providerOptions) || {};
+function pickRawProviderOptions(s, provider, activeProvider) {
+  if (provider !== activeProvider) return s.providerOptionsMap?.[provider] ?? {};
+  return s.providerOptionsMap?.[provider] ?? s.providerOptions ?? {};
+}
+
+function projectLlmSettings(s, forProvider) {
+  const activeProvider = s.runtimeProvider ?? "gemini";
+  const provider = forProvider ?? activeProvider;
+  const effective = resolveProviderOptions(pickRawProviderOptions(s, provider, activeProvider));
   const enc = s.encryption ?? {};
   return {
     provider,
-    model: typeof activeOpts.model === "string" ? activeOpts.model : "",
-    enableTemperature: Boolean(activeOpts.enableTemperature),
-    temperature: typeof activeOpts.temperature === "number" ? activeOpts.temperature : null,
-    hasApiKey: Boolean(String(activeOpts.apiKey ?? "").trim()),
+    model: typeof effective.model === "string" ? effective.model : "",
+    enableTemperature: Boolean(effective.enableTemperature),
+    temperature: typeof effective.temperature === "number" ? effective.temperature : null,
+    hasApiKey: Boolean(String(effective.apiKey ?? "").trim()),
     encrypted: Boolean(enc.encrypted),
     locked: Boolean(enc.locked),
   };
@@ -128,6 +135,8 @@ export function buildSettingsMethods(latest) {
         webMcp: projectWebMcpSettings(s),
       };
     },
+
+    getLlmProviderSummary: (provider) => projectLlmSettings(latest.current, provider),
 
     updateAppearanceSettings: (patch = {}) => {
       const s = latest.current;

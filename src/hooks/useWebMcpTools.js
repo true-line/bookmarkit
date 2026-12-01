@@ -73,6 +73,8 @@ function buildProxyController(controllerRef, listRef) {
       controllerRef.current?.organizeBookmarks?.(list, fields) ?? [],
     isLlmReady: () => Boolean(controllerRef.current?.isLlmReady?.()),
     getSettings: () => controllerRef.current?.getSettings?.() ?? {},
+    getLlmProviderSummary: (provider) =>
+      controllerRef.current?.getLlmProviderSummary?.(provider) ?? null,
     updateAppearanceSettings: (patch) => controllerRef.current?.updateAppearanceSettings?.(patch),
     updateLlmPreferences: (patch) => controllerRef.current?.updateLlmPreferences?.(patch),
     savedViews: {

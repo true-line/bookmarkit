@@ -177,6 +177,15 @@ function validateLlmValues(args, currentLlm) {
   return null;
 }
 
+function resolveTargetLlmSummary(args, currentLlm, controller) {
+  const targetProvider = args.provider ?? currentLlm.provider;
+  if (!args.provider || args.provider === currentLlm.provider) {
+    return currentLlm;
+  }
+  const summary = controller.getLlmProviderSummary?.(targetProvider);
+  return sanitizeLlmSummary(summary ?? { provider: targetProvider, model: "" });
+}
+
 export function executeSettingsLlmUpdate(args, controller, ctx = {}) {
   const keyError = validateAllowedPatchKeys(
     args,
@@ -192,18 +201,16 @@ export function executeSettingsLlmUpdate(args, controller, ctx = {}) {
       "Unlock your encrypted API key settings in Options before updating LLM preferences."
     );
   }
-  if (
-    ctx?.surface === SURFACES.WEBMCP &&
-    args.provider !== undefined &&
-    args.provider !== current.llm.provider
-  ) {
+  const isSwitch = args.provider !== undefined && args.provider !== current.llm.provider;
+  if (ctx?.surface === SURFACES.WEBMCP && isSwitch) {
     return errorResult(
       ERROR_CODES.POLICY_DENIED,
       "Switching the active LLM provider is not permitted from WebMCP."
     );
   }
 
-  const valueError = validateLlmValues(args, current.llm);
+  const targetLlm = resolveTargetLlmSummary(args, current.llm, controller);
+  const valueError = validateLlmValues(args, targetLlm);
   if (valueError) return valueError;
 
   controller.updateLlmPreferences(args);

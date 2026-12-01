@@ -311,6 +311,14 @@ describe("maintenance.health tools (#397)", () => {
     expect(lockedAi.ok).toBe(false);
     expect(lockedAi.error.code).toBe(ERROR_CODES.KEY_LOCKED);
 
+    const unreadyCtrl = makeController({ isLlmReady: () => false });
+    const unreadyAi = await executeDigestGenerate({ includeAiThemes: true }, unreadyCtrl, {
+      writePolicy: WRITE_POLICIES.PROPOSE_ONLY,
+    });
+    expect(unreadyAi.ok).toBe(false);
+    expect(unreadyAi.error.code).toBe(ERROR_CODES.PROVIDER_NOT_READY);
+    expect(unreadyCtrl.buildDigest).not.toHaveBeenCalled();
+
     const blockedView = await defaultRegistry.executeTool(
       "digest_generate",
       { includeAiThemes: false, openView: true },

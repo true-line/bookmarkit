@@ -135,6 +135,12 @@ function checkDigestAiPreconditions(args, controller, ctx) {
       "Unlock your encrypted API key before generating AI digest themes."
     );
   }
+  if (typeof controller.isLlmReady === "function" && !controller.isLlmReady()) {
+    return errorResult(
+      ERROR_CODES.PROVIDER_NOT_READY,
+      "Configure an AI provider in Options before generating AI digest themes."
+    );
+  }
   return null;
 }
 

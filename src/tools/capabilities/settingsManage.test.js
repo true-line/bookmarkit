@@ -170,6 +170,30 @@ describe("settings.manage tools (#397)", () => {
     expect(webMcpSwitch.ok).toBe(false);
     expect(webMcpSwitch.error.code).toBe(ERROR_CODES.POLICY_DENIED);
     expect(unlocked.updateLlmPreferences).not.toHaveBeenCalled();
+
+    // Switching from gemini-2.5-flash to saved OpenAI o3-mini rejects temperature without model arg
+    const switchToO3 = makeControllerWithSecrets({
+      llm: {
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+        enableTemperature: false,
+        temperature: null,
+        hasApiKey: true,
+        encrypted: false,
+        locked: false,
+      },
+    });
+    switchToO3.getLlmProviderSummary = vi.fn((provider) =>
+      provider === "openai" ? { provider: "openai", model: "o3-mini" } : null
+    );
+    const crossProviderErr = executeSettingsLlmUpdate(
+      { provider: "openai", enableTemperature: true },
+      switchToO3,
+      { surface: SURFACES.BUILTIN }
+    );
+    expect(crossProviderErr.ok).toBe(false);
+    expect(crossProviderErr.error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+    expect(switchToO3.updateLlmPreferences).not.toHaveBeenCalled();
   });
 
   it("privacy ratchet: blocks enabling remoteFavicons while allowing disabling it", () => {
