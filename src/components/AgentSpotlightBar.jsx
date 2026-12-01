@@ -1,23 +1,13 @@
-// #340: the agent ask as a Spotlight-style overlay, landing #339's decision —
-// the merged field is gone from the strip in every provider state, and the ask
-// returns here: a bottom-centered command bar summoned with Cmd/Ctrl+K, the
-// mockup's floating agent bar (`design/mockups/bookmarkit_manager/code.html`
-// 493–516). Without a configured provider the shortcut answers with the
-// mockup's error toast instead of a field — the #207 gate moves to press time.
-//
-// The dialog contract is the design system's, reused on purpose: the focus
-// trap, Escape-on-the-panel (stopped, so app shortcuts never fire behind the
-// overlay) and focus restoration come from the shared useFocusTrap hook, the
-// scrim is the spec's, and closing defers through the 150ms exit animation the
-// dialogs close through (cut under prefers-reduced-motion).
-//
-// Ask dismisses the overlay before the ask goes out. Spotlight is a summoner,
-// not a progress pane — the answer lands in the list and the plan bar — and
-// closing first keeps an error dialog from stacking its focus trap over this
-// one: two live traps fighting over restore would strand focus outside the
-// newer dialog.
+// #340/#399: the agent ask as a Spotlight-style overlay, landing #339's
+// decision — the merged field is gone from the strip in every provider state,
+// and the ask returns here: a bottom-centered command bar summoned with
+// Cmd/Ctrl+K. Includes an inline agent profile selector when enabled profiles
+// are provided and an inline gate alert if the selected agent's provider is
+// unconfigured, while preserving the focus trap, Escape-on-the-panel, deferred
+// 150ms exit (cut under prefers-reduced-motion / data-ui-motion="reduce"), and
+// focus restoration invariants.
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { useMessages } from "../i18n/index.js";
 import { Button } from "../design-system/index.js";
@@ -25,38 +15,59 @@ import { CloseIcon, ErrorIcon, SparkIcon } from "./icons.jsx";
 
 const EXIT_MS = 150; // mirrors --ui-duration-exit; keep in step with tokens.css
 
+function prefersReducedMotion() {
+  return Boolean(
+    window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ||
+    document.documentElement?.getAttribute("data-ui-motion") === "reduce"
+  );
+}
+
 // The deferred exit is the Modal's, kept one decision: reduced motion closes
 // immediately, everything else waits out the exit animation.
 function useExitClose({ closing, setClosing, onClose }) {
+  const timerRef = useRef(null);
+
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+
   return React.useCallback(() => {
     if (closing || !onClose) return;
-    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-    if (reduceMotion) {
+    if (prefersReducedMotion()) {
       onClose();
       return;
     }
     setClosing(true);
-    window.setTimeout(onClose, EXIT_MS);
+    timerRef.current = window.setTimeout(onClose, EXIT_MS);
   }, [closing, onClose, setClosing]);
 }
 
-// The overlay itself: the scrim takes the dismiss click, and the trapped
-// panel is a named role="dialog" with aria-modal="true" — assistive tech is
-// told a modal context opened, like every other trapped overlay — around the
-// mockup's form, which stays role="search" with its accessible name: the
-// sr-only label over a dir="auto" input, the kbd chip and the tertiary Ask.
-function SpotlightOverlay({ onClose, onSubmit }) {
+// Keep `<input>` as the first focusable DOM node inside the trapped panel so
+// `useFocusTrap` always lands focus directly on the query input when summoned.
+function SpotlightOverlay({
+  onClose,
+  onSubmit,
+  agents = [],
+  selectedAgentId,
+  onSelectAgent,
+  providerReady = true,
+}) {
   const t = useMessages();
   const [query, setQuery] = useState("");
   const [closing, setClosing] = useState(false);
-  const panelRef = React.useRef(null);
+  const panelRef = useRef(null);
   useFocusTrap(panelRef);
   const requestClose = useExitClose({ closing, setClosing, onClose });
+
+  const enabledAgents = Array.isArray(agents)
+    ? agents.filter((agent) => agent && agent.enabled !== false)
+    : [];
+  const showSelector = enabledAgents.length > 0 && typeof onSelectAgent === "function";
+  const effectiveAgent =
+    enabledAgents.find((agent) => agent.id === selectedAgentId) ?? enabledAgents[0] ?? null;
 
   const handleSubmit = (event) => {
     event.preventDefault();
     const trimmed = query.trim();
-    if (!trimmed) return;
+    if (!trimmed || !providerReady) return;
     setQuery("");
     onSubmit(trimmed);
   };
@@ -69,7 +80,13 @@ function SpotlightOverlay({ onClose, onSubmit }) {
         if (event.target === event.currentTarget) requestClose();
       }}
     >
-      <div ref={panelRef} role="dialog" aria-modal="true" aria-label={t("agentBar.label")}>
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("agentBar.label")}
+        className="ui-spotlight-dialog"
+      >
         <form
           role="search"
           aria-label={t("agentBar.label")}
@@ -97,13 +114,39 @@ function SpotlightOverlay({ onClose, onSubmit }) {
             className="ui-spotlight-input"
             autoComplete="off"
           />
+          {showSelector && effectiveAgent && (
+            <>
+              <label htmlFor="agent-spotlight-select" className="sr-only">
+                {t("agentBar.agentLabel")}
+              </label>
+              <select
+                id="agent-spotlight-select"
+                className="ui-input ui-spotlight-select"
+                value={effectiveAgent.id}
+                onChange={(event) => onSelectAgent(event.target.value)}
+              >
+                {enabledAgents.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           <kbd dir="ltr" className="ui-kbd ui-spotlight-kbd">
             {t("agentBar.kbd")}
           </kbd>
-          <Button type="submit" intent="tertiary" disabled={!query.trim()}>
+          <Button type="submit" intent="tertiary" disabled={!query.trim() || !providerReady}>
             {t("agentBar.ask")}
           </Button>
         </form>
+        {!providerReady && (
+          <div className="ui-spotlight-inline-gate" role="alert">
+            {effectiveAgent
+              ? t("agentBar.agentProviderMissing", { agent: effectiveAgent.name })
+              : t("agentBar.gate")}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -138,24 +181,32 @@ function ProviderGateToast({ onDismiss }) {
  * The agent bar and its gate, mounted at the shell's root beside the dialogs —
  * no ancestor's transform may re-anchor the fixed overlay, the way the
  * selection bar stays clear of the sliding header.
- *
- * Exactly one of `open` and `noticeOpen` is set by the caller: the shortcut
- * opens the bar when a provider is configured and answers with the toast when
- * not, and opening the bar clears a stale notice.
- *
- * @param {boolean} props.open The overlay is up (mounts the trapped panel).
- * @param {boolean} props.noticeOpen The gate toast is up (no provider).
- * @param {() => void} props.onClose Escape or scrim dismissed the overlay.
- * @param {() => void} props.onDismissNotice The toast's dismiss button.
- * @param {(query: string) => void} props.onSubmit Ask, with the trimmed query;
- *   the caller runs the plan and closes the overlay.
  */
-const AgentSpotlightBar = ({ open, noticeOpen, onClose, onDismissNotice, onSubmit }) => {
+const AgentSpotlightBar = ({
+  open,
+  noticeOpen,
+  onClose,
+  onDismissNotice,
+  onSubmit,
+  agents = [],
+  selectedAgentId,
+  onSelectAgent,
+  providerReady = true,
+}) => {
   if (!open && !noticeOpen) return null;
   return (
     <>
       {noticeOpen && <ProviderGateToast onDismiss={onDismissNotice} />}
-      {open && <SpotlightOverlay onClose={onClose} onSubmit={onSubmit} />}
+      {open && (
+        <SpotlightOverlay
+          onClose={onClose}
+          onSubmit={onSubmit}
+          agents={agents}
+          selectedAgentId={selectedAgentId}
+          onSelectAgent={onSelectAgent}
+          providerReady={providerReady}
+        />
+      )}
     </>
   );
 };

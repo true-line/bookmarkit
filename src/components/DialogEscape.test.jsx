@@ -3,6 +3,7 @@ import { render, screen, fireEvent, act } from "@testing-library/react";
 import HelpModal from "./HelpModal.jsx";
 import MessageModal from "./MessageModal.jsx";
 import DeleteConfirmModal from "./DeleteConfirmModal.jsx";
+import AgentSpotlightBar from "./AgentSpotlightBar.jsx";
 
 // The dialogs' shared Escape contract (#23), re-homed when the legacy
 // DesignSystem.jsx library retired (#255). The wrapper's own keyboard
@@ -66,5 +67,44 @@ describe("every dialog closes on Escape (#23)", () => {
     );
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("agent spotlight bar (deferred 150ms exit and immediate under reduced motion)", () => {
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <AgentSpotlightBar
+        open
+        noticeOpen={false}
+        onClose={onClose}
+        onDismissNotice={vi.fn()}
+        onSubmit={vi.fn()}
+      />
+    );
+
+    fireEvent.keyDown(screen.getByLabelText("Ask AI agent"), { key: "Escape" });
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const onImmediateClose = vi.fn();
+    document.documentElement.setAttribute("data-ui-motion", "reduce");
+    try {
+      render(
+        <AgentSpotlightBar
+          open
+          noticeOpen={false}
+          onClose={onImmediateClose}
+          onDismissNotice={vi.fn()}
+          onSubmit={vi.fn()}
+        />
+      );
+      fireEvent.keyDown(screen.getByLabelText("Ask AI agent"), { key: "Escape" });
+      expect(onImmediateClose).toHaveBeenCalledTimes(1);
+    } finally {
+      document.documentElement.removeAttribute("data-ui-motion");
+    }
   });
 });
