@@ -1087,6 +1087,15 @@ never be committed.
   WebMCP `bookmarks_search` (never triggering outbound embedding calls), bounds
   every list response, and exposes no fetch route outside the service worker's
   SSRF-guarded boundary. Browsers without WebMCP never see the surface.
+- Options configuration (#400): `OptionsModal` stays thin and delegates agent
+  profile management to `AgentsSection` + `AgentEditorModal` and WebMCP opt-in /
+  toolset configuration to `ToolingSection` + `WebMcpConfigModal`, swapping
+  sub-dialogs in place of the parent dialog on both desktop and narrow sheets so
+  two focus traps never stack. `AgentEditorModal` supports provider/model
+  routing via `llm/modelsCache.js` without exposing credential fields (`apiKey`
+  or `baseUrl`), keeps `researcher` locked to `read_only`, and `WebMcpConfigModal`
+  surfaces inline trust notices whenever non-read toolsets or `direct_with_undo`
+  guardrails are enabled.
 - The release archive includes `LICENSE` and generated
   `THIRD-PARTY-NOTICES.md`. The latter is derived from the locked production
   dependency closure and checked for drift in CI.

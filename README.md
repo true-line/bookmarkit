@@ -283,6 +283,18 @@ than at a missing API key.
 
 Tip: If an LLM call fails or returns invalid output, the app gracefully falls back to a general search.
 
+### Built-in Agents & WebMCP Access
+
+In **Options → Built-in & Custom Agents**, you can choose the default Spotlight agent (`Assistant`,
+`Librarian`, `Link Doctor`, `Researcher`, or custom profiles), customize model routing, pick allowed
+toolsets or per-tool overrides, set write approval policies (`Read-Only`, `Review Changes First`, or
+`Apply Directly with Undo`), cap max steps (`1–12`), and add plain-text custom instructions. Built-in
+`Researcher` always stays read-only, and API keys/endpoints remain exclusively in **Provider & model**.
+
+In **Options → Agent access**, **WebMCP browser agent access** is off by default and starts with
+strictly read-only `Collection Read` tools when turned on. Use **Configure WebMCP Tools…** to adjust
+toolsets, per-tool overrides, and write guardrails, or inspect live registered tools on the active tab.
+
 ## Optional: Build‑time defaults
 
 You can set global defaults with Vite’s define. This is optional; the in‑app Options are usually enough.

@@ -2042,6 +2042,17 @@ const BookmarkApp = () => {
             webMcpEnabled={webMcpEnabled}
             webMcpAvailable={webMcpAvailable}
             onWebMcpEnabledChange={setWebMcpEnabled}
+            agentProfiles={agentConfig.profiles}
+            defaultAgentId={agentConfig.defaultAgentId}
+            onDefaultAgentIdChange={agentConfig.setDefaultAgentId}
+            onSaveAgentProfile={agentConfig.upsertProfile}
+            onDeleteAgentProfile={agentConfig.deleteProfile}
+            onResetAgentProfile={agentConfig.resetProfile}
+            webMcpToolsets={agentConfig.webMcpToolsets}
+            webMcpDisabledTools={agentConfig.webMcpDisabledTools}
+            webMcpWritePolicy={agentConfig.webMcpWritePolicy}
+            webMcpRegisteredCount={registeredTools.length}
+            onUpdateWebMcpConfig={agentConfig.updateWebMcpConfig}
             activeStore={activeStore}
             onOpenStorageWizard={() => {
               setIsOptionsOpen(false);
