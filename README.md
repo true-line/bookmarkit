@@ -1,13 +1,13 @@
 # BookmarkIt
 
-**BookmarkIt** is a modern, React‑powered application that helps you organize and query your bookmarks using natural language. It can be used both as a **Vite/React web app** and packaged as a **Chrome extension**.
+**BookmarkIt** is a modern, React‑powered **Chrome MV3 extension** built with Vite that helps you organize and query your Chrome bookmarks using natural language.
 
 Key capabilities include:
 
 - Natural-language search and AI-driven actions
 - Multi-provider LLM integration (Gemini, OpenAI, Grok, Ollama, LM Studio)
 - Import/export to JSON, Netscape HTML, or Markdown link lists
-- Local or optional Firebase storage backend
+- Chrome bookmarks as the primary store with optional Firebase Cloud Sync across devices
 
 The project is built with Vite, styled with Tailwind CSS, and designed for flexibility through runtime configuration and modular architecture.
 
@@ -127,9 +127,9 @@ The project is built with Vite, styled with Tailwind CSS, and designed for flexi
     animated card stack on an empty shelf — on by default in
     Options → Appearance. They render locally, respect reduced-motion
     settings, and fall back to static marks when WebGL is unavailable
-- Storage backends
-  - Local (browser) by default
-  - Optional Firebase (Cloud Firestore) backend
+- Storage
+  - Chrome bookmarks (`localCompositeStore`) as the sole primary store
+  - Optional Firebase Cloud Sync overlay across devices
 - Keyboard shortcuts
   - Cmd/Ctrl+K summons the AI agent command bar; without a configured provider
     the shortcut answers with a notice instead of a field
@@ -196,11 +196,9 @@ npm run build:chrome   # -> dist/, load that folder as unpacked
 
 > **`npm run dev` is not a dev server.** It runs `vite build --mode development` — a sourcemapped,
 > unminified build into `dist/`. There is no HMR: re-run it after each change and reload the
-> extension from `chrome://extensions`. `npm run preview` serves `dist/` over HTTP, but the default
-> storage backend needs the `chrome.bookmarks` API, so the app only really works when loaded as an
-> extension — or when a cloud store is configured, in Options → Storage (see
-> [Firebase](#firebase-optional); the web build then shows a screen offering that choice rather
-> than a raw error).
+> extension from `chrome://extensions`. BookmarkIt requires Chrome's `chrome.bookmarks` API, so
+> opening `dist/` outside the extension (for example via `npm run preview`) shows the install
+> prompt screen rather than managing bookmarks.
 
 ## Chrome extension
 
@@ -318,17 +316,19 @@ export default defineConfig({
 });
 ```
 
-The Firebase store is not set this way — BookmarkIt's own `vite.config.js` wires it from the
-gitignored `.env.local`, described in the Firebase section below.
+The Firebase sync config is not set through the LLM helper — BookmarkIt's `vite.config.js` reads
+optional build-time Cloud Sync defaults from gitignored `.env.local`, described below.
 
 ## Firebase (optional)
 
-The app can use Firebase (Cloud Firestore) instead of the local store, configured at **runtime**:
+Chrome's bookmarks API (`localCompositeStore`) is always the primary local store. Firebase (Cloud
+Firestore) runs strictly as an optional **Cloud Sync overlay**, configured at **runtime**:
 Options → Storage & Firebase Sync → **Configure Firebase Sync** opens the three-step wizard —
 
-1. Project Config (paste the web app config as JSON, or enter it per field — it is validated and
-   nothing invalid is stored), 2. Passwordless Login, 3. Merge & Sync. The wizard also shows the
-   repository's `firestore.rules` with a copy button for users who do not use the CLI.
+1. Project Config (paste the web app config as JSON, or enter it per field — validated before
+   staging; the wizard also displays `firestore.rules` with a copy button)
+2. Passwordless Login
+3. Cloud Sync (live sync status, **Pause sync** / **Resume sync**, and **Disconnect**)
 
 Setup, in your own Firebase console:
 
@@ -337,45 +337,45 @@ Setup, in your own Firebase console:
    turn on "Email link (passwordless) sign-in". The Email/Password provider must be enabled even
    though no password is ever used; the first completed link creates the account, so there is no
    separate sign-up step.
-3. Authorize the app's origin: Authentication → Settings → Authorized domains → add
-   `<extension-id>.chromiumapp.org` for the extension (for the web app, add its own origin instead).
-   The emailed link runs through the project's own action handler
-   (`https://<projectId>.firebaseapp.com/__/auth/action`), which Firebase provisions for every
-   project and which checks its destination against this list. Because Chrome blocks web-origin
-   redirects to `chrome-extension://` URLs (`about:blank#blocked`), the extension's link names
-   `https://<extension-id>.chromiumapp.org/index.html` as its return and the extension's
-   background service worker intercepts that callback and hands the tab directly to the extension's
-   `index.html` — nothing new is hosted and no intermediary redirect service is needed.
+3. Authorize the extension's return domain: Authentication → Settings → Authorized domains → add
+   `<extension-id>.chromiumapp.org`. The emailed link runs through the project's own action
+   handler (`https://<projectId>.firebaseapp.com/__/auth/action`), which redirects to
+   `https://<extension-id>.chromiumapp.org/index.html`, and `public/background.js` hands that tab
+   directly to the extension's `index.html` — nothing new is hosted and no intermediary redirect
+   service is needed.
 4. Deploy the rules so each account reaches only its own bookmarks: `firebase deploy --only
 firestore` (the repository ships `firebase.json` + `firestore.rules`), or paste the rules text
    from the wizard into Firestore → Rules.
 
-Connecting:
+How Cloud Sync behaves:
 
-- The wizard stages the project and sends the link; the new store becomes active only after the link
-  is completed **and** a first read of the collection has succeeded — a link that fails to complete,
-  or a read the rules refuse, leaves the previous store active and names the cause.
-- The choice persists in the browser (`bm_store` in the extension's local storage; the web app
-  config is stored with it — never a credential, the session is the Firebase SDK's own persisted
-  one). **Disconnect** in the wizard's step 3 returns to This device without deleting anything from
-  the cloud store.
-- Requirement of the merge: if the adopted cloud store is **empty**, the collection this browser
-  holds uploads automatically once sign-in and the first read have succeeded; if it already holds
-  bookmarks, the wizard stops and asks — upload anyway, or leave the cloud collection untouched.
-  Either way the store being left is only ever read.
-- There is no password anywhere and no anonymous fallback. A link that has expired or was already
-  opened is answered with the wizard's step 2 offering a new link, never with the app's load-error
-  screen. There is no password to reset: send a new link to the same email, and never delete the
-  account — a new account gets a new id and would not see the old bookmarks.
-- The same email in another browser profile reaches the same bookmarks. The toolbar popup uses the
-  same store as the full app and cannot host the sign-in round trip; it says to sign in from the
-  full app.
+- **Non-blocking & automatic adoption**: The wizard stages the project (`bm_store_draft`) and sends
+  the email link. Once the link lands back in the full app and a Firestore read succeeds, it
+  promotes `bm_store` + `bm_sync_enabled`, adopts any pre-existing or legacy non-UUID Firestore docs
+  back into Chrome bookmarks without duplicates, and starts continuous bidirectional mirroring.
+- **Always usable offline / signed out**: Chrome bookmarks never block on auth. If Cloud Sync needs
+  sign-in (first connection, expired link, or signed out), a non-blocking banner lets you open step
+  2 while local edits continue working — including the toolbar Quick Add popup, which saves directly
+  to Chrome bookmarks without requiring sign-in and syncs automatically on next run.
+- **Multi-device conflict resolution & tombstones**: Every bookmark carries a stable `uuid` used as
+  its Firestore document ID. Non-overlapping edits made concurrently or offline across devices merge
+  at the field level against the last agreed baseline (`bm_sync_base`), with bounded `updatedAt`
+  last-write-wins breaking ties on the same field. Deletions overwrite the Firestore document with a
+  content-free tombstone (`{ uuid, deleted: true, deletedAt, updatedAt }` — removing title, URL,
+  and tags from Firestore) paired with local `bm_tombstones` tracking (retained across
+  pauses/disconnects so offline deletes still propagate when reconnecting) so offline devices delete
+  bookmarks, while edits strictly newer than a tombstone restore the bookmark cleanly. Tombstones
+  are retained for 30 days and pruned on store startup, sync startup, and subsequent sync activity
+  at least an hour apart (a device offline longer than 30 days will re-upload its local copy).
+- **Pause, resume, or disconnect**: Options and wizard step 3 let you pause/resume Cloud Sync
+  (`bm_sync_enabled`) or **Disconnect** (`bm_store`/`bm_store_draft` cleared) without deleting any
+  local or Firestore bookmarks.
 
 Build-time defaults (a deployment choice, not the user's):
 
-A build can ship with Firebase already wired by putting the web app config into the gitignored
+A build can ship with Firebase Cloud Sync defaults by putting the web app config into gitignored
 `.env.local` before `npm run build:chrome` — real provider configuration is never committed to the
-repository, so a build without `.env.local` is the local-only build:
+repository:
 
 ```dotenv
 VITE_USE_FIREBASE=true
@@ -387,13 +387,14 @@ VITE_FIREBASE_APP_ID=bookmarkit
 # VITE_FIREBASE_AUTH_TOKEN=
 ```
 
-A build-time config is the deployment default; a store connected at runtime takes precedence.
+A Cloud Sync target connected at runtime overrides build-time defaults.
 
 Data model:
 
-- Bookmarks are stored with timestamps (createdAt/updatedAt) under
-  `artifacts/<appId>/users/<uid>/bookmarks`, one account per subtree (enforced by the shipped rules)
-- Reorder and live updates are supported via store methods
+- Bookmarks are mirrored by `uuid` with timestamps (`createdAt`/`updatedAt`), and deletions overwrite
+  the document with a minimal tombstone (`{ uuid, deleted: true, deletedAt, updatedAt }`, stripping
+  bookmark content), under `artifacts/<appId>/users/<uid>/bookmarks` — one account per subtree
+  (enforced by `firestore.rules`).
 
 ## Import / Export
 
@@ -589,9 +590,8 @@ return to them, and the chip for the view you are currently looking at is
 highlighted.
 
 A view remembers both halves of the screen: the agent's plan and the manual
-filters. It is stored under `bm_smart_views` in the extension's local storage
-(`localStorage` in the web build), and it holds only the plan and the filters —
-no bookmark data.
+filters. It is stored under `bm_smart_views` in extension storage (`chrome.storage.local`), and
+it holds only the plan and the filters — no bookmark data.
 
 Views are read back as untrusted data. A stored plan goes through the same
 whitelist an AI response does, so a view that was hand-edited, imported, or
@@ -647,8 +647,8 @@ the browser supplied, which is close to nothing for an address like
   you did not type — it is told not to follow instructions found in there.
 - An empty title is filled in from the page. A title you wrote is never
   overwritten.
-- In the web build there is no service worker, so suggestions work from the URL as
-  before.
+- When no service worker is available in a test/preview environment, suggestions fall back to the URL
+  and title as before.
 
 ## Checking for dead links
 
@@ -774,22 +774,22 @@ something saved yesterday has not been ignored.
   URL is sent only to the site itself.
 - Only public http(s) hosts are checked. Private, loopback, link-local, and cloud-metadata
   addresses are refused, and redirects are not followed (both are SSRF guards).
-- The web build has no service worker, so the check is an ordinary fetch — but the
-  same two rules hold: public hosts only, and redirects are not followed.
+- When no service worker is available in a test/preview environment, the fallback check uses an
+  ordinary fetch with the same rules: public hosts only, and redirects are not followed.
 - If a site is blocked or unreachable, status may show “invalid”.
 - You can toggle “Ignore checking” per bookmark.
 
 ## Privacy and storage
 
-- Local mode: data stays in your browser (local storage/IndexedDB per store implementation)
-- Cloud mode (Firebase): data is stored in the Firebase project **you** connect — BookmarkIt
-  operates no backend and holds no copy. The Firebase SDK talks to Google endpoints when a cloud
-  store is configured: `firestore.googleapis.com` (the bookmark documents),
-  `identitytoolkit.googleapis.com` (the passwordless sign-in round trip),
+- Primary storage: bookmark data stays in Chrome bookmarks (`chrome.bookmarks`) plus local
+  extension metadata (`localStorage`) and settings (`chrome.storage.local`).
+- Optional Cloud Sync (Firebase): when connected and enabled, bookmarks mirror into the Firebase
+  project **you** connect — BookmarkIt operates no backend and holds no copy. The Firebase SDK talks
+  to Google endpoints only while Cloud Sync is active: `firestore.googleapis.com` (bookmark and
+  tombstone documents), `identitytoolkit.googleapis.com` (passwordless email-link sign-in),
   `securetoken.googleapis.com` (session token refresh), and
-  `firebaseinstallations.googleapis.com` (the SDK's installation id). Nothing else leaves the
-  machine, and none of this runs unless a cloud store is connected
-  (see [Firebase](#firebase-optional))
+  `firebaseinstallations.googleapis.com` (the SDK's installation id). Nothing leaves the browser for
+  Firebase unless you connect Cloud Sync (see [Firebase](#firebase-optional)).
 - API keys you enter in Options are saved to localStorage in your browser
 - LLM calls are made from your browser to providers you select
 - Site icons: no icon is fetched over the network unless you turn on “Load site icons from the web”
