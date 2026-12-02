@@ -1,5 +1,16 @@
 # bookmarkit
 
+## 0.23.0
+
+### Minor Changes
+
+- dea971c: Rework storage setup into a Firebase Cloud Sync wizard over Chrome's local bookmarks store, adopt pre-#409 non-UUID cloud bookmarks during initial sync, keep Chrome bookmarks usable when cloud sign-in is pending, and retire standalone Firebase store mode (#409 phase 3).
+- 6ac386b: Complete Chrome-first Firebase Cloud Sync (#409 phase 4): propagate offline and multi-device deletions via 30-day tombstones, resolve concurrent multi-device edits with 3-way field-level merging, remove remaining store-selection fallbacks, and update documentation for sync-only Firebase.
+
+### Patch Changes
+
+- 643d9db: Refuse empty parsed imports when "Replace all existing bookmarks" is selected so malformed or empty files can never wipe the local collection (#412).
+
 ## 0.22.0
 
 ### Minor Changes
