@@ -200,7 +200,7 @@ describe("StorageWizard in the hook's own modes", () => {
     renderWizard({
       mode: "sign-in",
       signIn: { status: "refused", code: "store/sign-in-link-refused", email: null },
-      activeStore: { type: "firebase", projectId: "proj" },
+      cloudSync: { configured: true, projectId: "proj" },
       sendSignInLink,
     });
 
@@ -219,7 +219,7 @@ describe("StorageWizard in the hook's own modes", () => {
     renderWizard({
       mode: "sign-in",
       signIn: { status: "pending", code: null, email: "reader@example.test" },
-      activeStore: { type: "firebase", projectId: "proj" },
+      cloudSync: { configured: true, projectId: "proj" },
       sendSignInLink: vi.fn(),
     });
 

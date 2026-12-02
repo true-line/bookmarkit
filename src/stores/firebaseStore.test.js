@@ -509,6 +509,48 @@ describe("firebaseStore document identity (#407)", () => {
     const listed = await store.list();
     expect(listed[0].id).toBe("3f2504e0-4f89-4bd3-9a0c-0305e82c3301");
   });
+
+  it("putMany replaces a live document with a tombstone without merging old content (#409 phase 4)", async () => {
+    const uuid = "3f2504e0-4f89-4bd3-9a0c-0305e82c3302";
+    sdk.docs.push({
+      id: uuid,
+      data: {
+        uuid,
+        title: "Secret Title",
+        url: "https://secret.example/",
+        tags: ["private"],
+        description: "Sensitive note",
+        updatedAt: "2026-06-01T00:00:00.000Z",
+      },
+    });
+    const store = await initialized();
+
+    await store.putMany([
+      {
+        uuid,
+        deleted: true,
+        deletedAt: "2026-06-05T00:00:00.000Z",
+        updatedAt: "2026-06-05T00:00:00.000Z",
+      },
+    ]);
+
+    const doc = sdk.docs.find((d) => d.id === uuid);
+    expect(doc.data).toEqual({
+      uuid,
+      deleted: true,
+      deletedAt: "2026-06-05T00:00:00.000Z",
+      updatedAt: "2026-06-05T00:00:00.000Z",
+    });
+    expect(doc.data).not.toHaveProperty("title");
+    expect(doc.data).not.toHaveProperty("url");
+    expect(doc.data).not.toHaveProperty("tags");
+    const listed = await store.list();
+    expect(listed.find((b) => b.id === uuid)).toMatchObject({
+      id: uuid,
+      deleted: true,
+      deletedAt: "2026-06-05T00:00:00.000Z",
+    });
+  });
 });
 
 describe("firebaseStore parity with the local stores (#359)", () => {

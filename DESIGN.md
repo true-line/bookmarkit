@@ -89,7 +89,7 @@ ones, so editing a filter afterwards visibly leaves it.
 
 Anything persisted goes through `utils/extensionStorage.js`, which knows the one
 thing callers should not have to: `chrome.storage.local` in the extension,
-`localStorage` in the web build, and never `chrome.storage.sync`.
+`localStorage` outside it (tests/previews), and never `chrome.storage.sync`.
 
 Keyboard behavior has one owner at a time. The `Modal` wrapper in
 `src/design-system/Modal.jsx` gives every dialog the same contract — focus moves in on
@@ -598,17 +598,16 @@ Link rot is split three ways, on purpose. `utils/linkHealth.js` is the domain as
 pure data: which bookmarks are worth checking, what a result means for the one
 checked, and how the record of past checks reads back from storage.
 `utils/urlStatus.js` is the single way the app asks whether a URL answers — the
-privileged service worker in the extension, a direct fetch in the web build — so
-the select-time check and the sweep cannot drift apart. `useLinkSweep` supplies
+privileged service worker in the extension, or a direct fetch fallback in test/preview
+contexts — so the select-time check and the sweep cannot drift apart. `useLinkSweep` supplies
 only pacing and bookkeeping.
 
 Two decisions in the sweep are load-bearing:
 
 - It runs in the app, not from a `chrome.alarms` handler in the service worker.
   `urlStatus` belongs to the store, and the store is not reachable from a worker:
-  the local composite store keeps metadata in `localStorage`, and the Firebase
-  store needs the signed-in client. A worker writing statuses would be a second
-  write path around the store contract. What is persisted instead is when each
+  `localCompositeStore` keeps metadata in `localStorage`. A worker writing statuses
+  would be a second write path around the store contract. What is persisted instead is when each
   link was last checked, so a sweep resumes across sessions rather than
   restarting, which is what the periodic behavior was for — and, beside it
   (#303), when the sweep last ran, written as each batch lands so the view's
@@ -862,8 +861,9 @@ per mount rather than shared. New UI paths should depend on that behavior
 through `useBookmarkStore`, not detect or call a backend directly.
 
 A bookmark's id is the store's own identity and never document data (#407): in
-Firebase mode the Firestore document id is the bookmark's id — a read lets it
-win over any stored field, and no write puts an `id` field into a document.
+Firestore documents, the document id (`uuid` under Cloud Sync) is the bookmark's
+identity — a read lets it win over any stored field, and no write puts an `id` field
+into a document.
 The create forms hand the store objects carrying a transient `id: null`; the
 store once wrote that through and let it answer on every read, stranding
 deletes and routing every edit to create.
@@ -905,29 +905,35 @@ part of the contract rather than a workaround, so a new store is useful before i
 is complete.
 
 Cloud sync (#409) joins the local composite and an optional Firestore store
-through `syncEngine.js`: the composite stays the only store the app writes to,
-and the engine mirrors every change up and adopts every remote change down.
-Identity is the per-bookmark uuid, and the cloud document id IS the uuid, so
-the rule above holds by construction — a document never stores an `id` field
-for a read to trip over. The engine keeps one snapshot of the view each side
-last said (uuid → synced fields), and both directions are the same move: diff
-the fresh list of the changed side against it, write what differs to the
-other, and take the written view into the snapshot only after the write
-lands — a refused write stays behind and the next notification retries it,
-while an echo of a landed write finds nothing left to say. Notifications are
-ticks, not state: reconciles are serialized through one promise chain and
-re-read the side that changed, because a payload captured before earlier
-queued writes landed is already history. Conflicts resolve last-write-wins on
-the bookmark's own `updatedAt` at the initial reconcile; afterwards changes
-propagate by arrival until phase 4 adds field-level resolution and tombstones
-(a deletion made while the engine is off is forgotten — the cloud's copy
-reads as an adoption). `firebaseStore.putMany` is the engine's up-write: a
-full document keyed by uuid with the item's own timestamps preserved, so the
-cloud mirrors when a change happened rather than when it was uploaded. Phase 3
-activates the overlay from `StorageWizard`, adopts pre-#409 non-UUID cloud
-documents, keeps sign-in non-blocking over local Chrome bookmarks, and retires
-the standalone Firebase store path; phase 4 in `#409` adds tombstones and
-field-level delete tracking.
+through `syncEngine.js`, `syncMerge.js`, and `syncTombstones.js`: `localCompositeStore`
+stays the only store the app writes to, and the engine mirrors every change up and
+adopts every remote change down. Identity is the per-bookmark `uuid`, and the cloud
+document id IS the `uuid`, so the rule above holds by construction — a document never
+stores an `id` field for a read to trip over. The engine keeps one persisted snapshot of the last agreed baseline
+(`syncedBase` in `bm_sync_base` for live bookmarks, `syncedTombstones` for deleted
+uuids) and compares both sides against it on a serialized promise chain so write echoes
+differ nowhere and failed writes retry automatically on the next notification.
+
+Concurrent live or offline edits against the persisted `bm_sync_base` resolve through
+`syncMerge.js` using 3-way field-level merge (so independent edits on different fields,
+such as tags on one device and title on another, both survive, with clock-skew-bounded
+`updatedAt` last-write-wins breaking same-field ties and incoming cloud fields validated
+for safe HTTP(S) URLs, allowed `urlStatus` values, and bounded string/tag sizes before
+touching Chrome bookmarks). Deletions made locally or offline are captured in
+`bm_tombstones` (`syncTombstones.js`, covering `remove`, `removeMany`, `bulkReplace`, and
+direct Chrome Bookmark Manager removals detected during `list()` with empty-read safety
+guards) and overwrite Firestore docs with content-free `{ uuid, deleted: true,
+deletedAt, updatedAt }` tombstones under `artifacts/<appId>/users/<uid>/bookmarks/<uuid>`:
+offline devices converge on deletes instead of resurrecting removed bookmarks, edits
+strictly newer than a tombstone resurrect cleanly, and expired tombstones (>30 days) are
+pruned on store initialization, sync startup, and subsequent sync activity at least an
+hour apart (`bm_sync_base` clears on explicit Disconnect, while `bm_tombstones` is kept
+so offline deletions survive a reconnect).
+`firebaseStore.putMany` writes full uuid-keyed documents with timestamps preserved so the
+cloud records when a change happened rather than when it was uploaded. Phase 3 activated
+the overlay from `StorageWizard`, adopted pre-#409 non-UUID cloud docs, and kept sign-in
+non-blocking; phase 4 completes tombstones, 3-way field-level conflict resolution,
+store-selection cleanup, and documentation updates.
 
 ## Import/export
 
@@ -1035,8 +1041,10 @@ never be committed.
 
 ## Trust and privacy boundaries
 
-- Local-mode bookmark content stays in Chrome bookmarks plus the extension's
-  local metadata. Firebase mode stores it in the configured Firebase project.
+- Primary bookmark content stays in Chrome bookmarks (`chrome.bookmarks`) plus the
+  extension's local metadata (`localStorage`) and deletion tombstones (`bm_tombstones`).
+  When optional Cloud Sync (Firebase) is enabled, encrypted/authenticated transport
+  mirrors those records to the user's configured Firebase project.
 - LLM prompts leave the browser only for the provider the user selected. API
   keys are stored in browser local storage and are never build inputs in the
   default release.
@@ -1045,10 +1053,9 @@ never be committed.
   the extension's http(s)-only host permission does not become an internal-network
   request primitive. The manifest asks for exactly the two schemes the checks can
   ever target — `http://*/*` and `https://*/*` — and nothing broader.
-  `utils/urlStatus.js` applies both rules on the calling side
-  too, which is what keeps the web build's unprivileged fetch inside the same
-  boundary: the response may be unreadable there, but the request still leaves the
-  browser.
+  `utils/urlStatus.js` enforces both rules on the calling side too, keeping fallback
+  checks in non-worker test/preview environments within the same public-HTTP(S),
+  no-redirect boundary.
 - Firebase passwordless sign-in callbacks in the extension (#369) use
   `https://<extension-id>.chromiumapp.org/index.html` as `continueUrl` because
   Chrome blocks web-origin redirects to `chrome-extension://` URLs

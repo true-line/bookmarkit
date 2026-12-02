@@ -7,20 +7,18 @@ import React from "react";
 import { Button, Typography } from "../design-system/index.js";
 import { useMessages } from "../i18n/index.js";
 
-function resolveStoragePill({ activeStore, cloudSync, signIn, t }) {
-  const project = cloudSync?.projectId ?? activeStore?.projectId ?? "";
+function resolveStoragePill({ cloudSync, signIn, t }) {
+  const project = cloudSync?.projectId ?? "";
   if (signIn && project) return t("storage.pillSignIn", { project });
   if (cloudSync?.configured) {
     if (cloudSync.status === "paused") return t("storage.pillPaused", { project });
     if (cloudSync.status === "starting") return t("storage.pillStarting", { project });
     return t("storage.pillFirebase", { project });
   }
-  if (activeStore?.type === "firebase") return t("storage.pillFirebase", { project });
   return t("storage.pillLocal");
 }
 
 const StorageSection = ({
-  activeStore,
   cloudSync = null,
   signIn = null,
   onEnableSync,
@@ -28,7 +26,7 @@ const StorageSection = ({
   onConfigure,
 }) => {
   const t = useMessages();
-  const pill = resolveStoragePill({ activeStore, cloudSync, signIn, t });
+  const pill = resolveStoragePill({ cloudSync, signIn, t });
 
   return (
     <section

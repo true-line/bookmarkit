@@ -4,6 +4,7 @@
 import { useCallback, useRef, useState } from "react";
 import { getMessages } from "../i18n/index.js";
 import { clearStoreChoice, clearStoreDraft } from "../stores/storeSetting.js";
+import { clearSyncBase } from "../stores/syncTombstones.js";
 import { resolveCloudSyncTarget, writeSyncEnabled } from "../stores/syncSetting.js";
 
 export const DEFAULT_CLOUD_SYNC = Object.freeze({
@@ -170,6 +171,7 @@ export function useCloudSyncOverlay({ storeRef, showMessageRef, cancelledRef, en
       resetOverlayState();
       await clearStoreChoice();
       await clearStoreDraft();
+      clearSyncBase();
       return true;
     },
     [resetOverlayState, showMessageRef, stopOverlay]

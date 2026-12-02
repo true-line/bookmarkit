@@ -1,27 +1,25 @@
-// #360 / #409 phase 3: the wizard's step 3 — live Cloud Sync status, pause/resume,
+// #360 / #409 phase 4: the wizard's step 3 — Cloud Sync status, pause/resume,
 // and Disconnect (returning to local-only Chrome bookmarks without deleting data).
 
 import React from "react";
 import { Button } from "../design-system/index.js";
 import { useMessages } from "../i18n/index.js";
 
-function describeSyncState(cloudSync, activeStore) {
-  const cloud = cloudSync?.projectId || activeStore?.projectId || "";
+function describeSyncState(cloudSync) {
+  const cloud = cloudSync?.projectId || "";
   const configured = Boolean(cloudSync?.configured);
   const isPaused = configured && (!cloudSync.enabled || cloudSync.status === "paused");
-  const canControl = configured || activeStore?.type === "firebase";
-  return { cloud, configured, isPaused, canControl };
+  return { cloud, configured, isPaused };
 }
 
 const StorageWizardMergeStep = ({
   cloudSync = null,
-  activeStore = null,
   onEnableSync,
   onDisableSync,
   onDisconnect,
 }) => {
   const t = useMessages();
-  const { cloud, configured, isPaused, canControl } = describeSyncState(cloudSync, activeStore);
+  const { cloud, configured, isPaused } = describeSyncState(cloudSync);
 
   return (
     <div className="flex flex-col gap-4 text-left">
@@ -46,17 +44,11 @@ const StorageWizardMergeStep = ({
         {t("wizard.mergeSyncedNote")}
       </p>
 
-      {canControl && (
+      {configured && (
         <div className="flex flex-wrap gap-2">
-          {configured && (
-            <Button
-              type="button"
-              intent="primary"
-              onClick={isPaused ? onEnableSync : onDisableSync}
-            >
-              {isPaused ? t("wizard.enableSync") : t("wizard.disableSync")}
-            </Button>
-          )}
+          <Button type="button" intent="primary" onClick={isPaused ? onEnableSync : onDisableSync}>
+            {isPaused ? t("wizard.enableSync") : t("wizard.disableSync")}
+          </Button>
           <Button type="button" intent="secondary" onClick={onDisconnect}>
             {t("wizard.disconnect")}
           </Button>

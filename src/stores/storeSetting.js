@@ -1,23 +1,17 @@
-// #360: Runtime store selection — the store is a persisted setting read before
-// the factory, so one build serves every store. The setting holds the choice
-// and, for Firebase, the project's web app config; never a credential (the
+// #360 / #409: Persisted Firebase Cloud Sync connection settings. Chrome
+// bookmarks stay the sole primary local store; these settings hold the optional
+// Firebase web app config for the sync overlay and never a credential (the
 // session is the Firebase SDK's own persisted one).
 //
-// Three keys, all through utils/extensionStorage.js (chrome.storage.local in
-// the extension, localStorage on the web):
+// Keys, via utils/extensionStorage.js (`chrome.storage.local` in the extension,
+// `localStorage` fallback):
 //
-// - `bm_store`        the committed choice, written only once a connection has
-//                     proved itself (sign-in completed and a first read
-//                     succeeded — #360 requirement 3).
-// - `bm_store_draft`  a staged connection awaiting its emailed link. Staged
-//                     before the link is sent so the load that lands back in
-//                     the app can complete the round trip with the right
-//                     project; promoted to `bm_store` on success, cleared on a
-//                     refused link or a refused first read, which leaves the
-//                     previous store active and names the cause.
+// - `bm_store`        the committed Firebase Cloud Sync target, promoted only
+//                     after sign-in and a Firestore read succeed.
+// - `bm_store_draft`  a staged connection awaiting its passwordless email link,
+//                     promoted to `bm_store` on success or cleared on refusal.
 //
-// SDK-free, like signIn.js: the hook reads the choice before it ever imports
-// a store, so the Firebase chunks stay out of the first paint.
+// SDK-free so startup paints avoid importing Firebase chunks until sync runs.
 
 import { STORE_TYPES } from "./index.js";
 import { readSetting, writeSetting, dropSetting } from "../utils/extensionStorage.js";
@@ -72,71 +66,70 @@ export const writeStoreDraft = async (setting) =>
   writeSetting(STORE_DRAFT_KEY, JSON.stringify(setting));
 export const clearStoreDraft = async () => dropSetting(STORE_DRAFT_KEY);
 
-/**
- * Which store this session should open, in precedence order: a staged draft
- * (a wizard connection awaiting its link — completing it is what adopts the
- * store), the committed choice, then the build-time Firebase deployment
- * default, then the local composite store. `staged` marks the draft path,
- * where the connection must prove itself before the draft is promoted.
- *
- * SDK-free and API-aware: choosing the local store on a surface without the
- * bookmarks API returns `{ type: LOCAL, apiMissing: true }` so the hook can
- * show the purposeful no-store screen instead of a raw TypeError (#361).
- */
-export const resolveStoreChoice = async ({
-  // #360: skipDraft resolves the store a staged connection is leaving — the
-  // committed choice or the build-time default — without the draft outranking
-  // it. The adoption's merge read needs that underlying store even when there
-  // is no committed bm_store.
-  skipDraft = false,
-  buildTimeFirebase = typeof __use_firebase__ !== "undefined" && __use_firebase__,
-  buildTimeConfig = typeof __firebase_config !== "undefined"
-    ? (() => {
-        try {
-          return JSON.parse(__firebase_config);
-        } catch {
-          return undefined;
-        }
-      })()
-    : undefined,
-  buildTimeAppId = typeof __app_id !== "undefined" ? __app_id : undefined,
-  buildTimeAuthToken = typeof __initial_auth_token !== "undefined"
-    ? __initial_auth_token
-    : undefined,
-} = {}) => {
-  const bookmarksApiAvailable = typeof chrome !== "undefined" && Boolean(chrome.bookmarks);
+function readBuildTimeDefaults(overrides) {
+  const parseConfig = () => {
+    if (typeof __firebase_config === "undefined") return undefined;
+    try {
+      return JSON.parse(__firebase_config);
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    enabled:
+      overrides.buildTimeFirebase ?? (typeof __use_firebase__ !== "undefined" && __use_firebase__),
+    config: overrides.buildTimeConfig ?? parseConfig(),
+    appId: overrides.buildTimeAppId ?? (typeof __app_id !== "undefined" ? __app_id : undefined),
+    authToken:
+      overrides.buildTimeAuthToken ??
+      (typeof __initial_auth_token !== "undefined" ? __initial_auth_token : undefined),
+  };
+}
 
-  const draft = skipDraft ? null : await readStoreDraft();
-  if (draft?.type === STORE_TYPES.FIREBASE && draft.firebaseConfig?.apiKey) {
-    return {
-      type: STORE_TYPES.FIREBASE,
-      firebaseConfig: draft.firebaseConfig,
-      appId: draft.appId,
-      staged: true,
-    };
-  }
+function asFirebaseChoice(entry, staged) {
+  if (entry?.type !== STORE_TYPES.FIREBASE || !entry.firebaseConfig?.apiKey) return null;
+  return {
+    type: STORE_TYPES.FIREBASE,
+    firebaseConfig: entry.firebaseConfig,
+    appId: entry.appId,
+    staged,
+  };
+}
+
+/**
+ * Resolve persisted or build-time Firebase Cloud Sync config in precedence order:
+ * a staged wizard draft (`bm_store_draft`), a committed connection (`bm_store`),
+ * build-time Firebase defaults, or local-only (`type: LOCAL`).
+ *
+ * SDK-free and API-aware: surfaces without `chrome.bookmarks` return
+ * `{ type: LOCAL, apiMissing: true }` when no cloud config overrides, and
+ * `useBookmarkStore` always treats `localCompositeStore` as the primary store.
+ */
+export const resolveStoreChoice = async (options = {}) => {
+  const bookmarksApiAvailable = typeof chrome !== "undefined" && Boolean(chrome.bookmarks);
+  const localResult = {
+    type: STORE_TYPES.LOCAL,
+    staged: false,
+    apiMissing: !bookmarksApiAvailable,
+  };
+
+  const draft = options.skipDraft ? null : asFirebaseChoice(await readStoreDraft(), true);
+  if (draft) return draft;
 
   const choice = await readStoreChoice();
-  if (choice?.type === STORE_TYPES.FIREBASE && choice.firebaseConfig?.apiKey) {
-    return {
-      type: STORE_TYPES.FIREBASE,
-      firebaseConfig: choice.firebaseConfig,
-      appId: choice.appId,
-      staged: false,
-    };
-  }
-  if (choice?.type === STORE_TYPES.LOCAL) {
-    return { type: STORE_TYPES.LOCAL, staged: false, apiMissing: !bookmarksApiAvailable };
-  }
+  const committed = asFirebaseChoice(choice, false);
+  if (committed) return committed;
+  if (choice?.type === STORE_TYPES.LOCAL) return localResult;
 
-  if (buildTimeFirebase && buildTimeConfig?.apiKey) {
+  const defaults = readBuildTimeDefaults(options);
+  if (defaults.enabled && defaults.config?.apiKey) {
     return {
       type: STORE_TYPES.FIREBASE,
-      firebaseConfig: buildTimeConfig,
-      appId: buildTimeAppId,
-      initialAuthToken: buildTimeAuthToken,
+      firebaseConfig: defaults.config,
+      appId: defaults.appId,
+      initialAuthToken: defaults.authToken,
       staged: false,
     };
   }
-  return { type: STORE_TYPES.LOCAL, staged: false, apiMissing: !bookmarksApiAvailable };
+  return localResult;
 };

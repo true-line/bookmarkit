@@ -150,10 +150,9 @@ async function stageAndSendConnect({ config, email, connectStoreRef, onSent, t }
 }
 
 const StorageWizard = ({
-  mode, // "connect" | "sign-in" | "sync" (accepts "merge" alias)
+  mode, // "connect" | "sign-in" | "sync"
   signIn = null,
   cloudSync = null,
-  activeStore = null,
   sendSignInLink,
   onEnableSync,
   onDisableSync,
@@ -179,7 +178,7 @@ const StorageWizard = ({
   const stageAndSend = (config, email) =>
     stageAndSendConnect({ config, email, connectStoreRef, onSent: setStaged, t });
 
-  const displayTarget = cloudSync?.projectId ? cloudSync : activeStore;
+  const displayTarget = cloudSync?.projectId ? cloudSync : null;
   const pill = resolveWizardPill({ mode, staged, cloudSync, t });
   const finish = async (action) => {
     const result = await action?.();
@@ -260,12 +259,11 @@ const StorageWizard = ({
               />
             </>
           )}
-          {(mode === "sync" || mode === "merge") && (
+          {mode === "sync" && (
             <>
               <ValidatedConfigCard store={displayTarget} />
               <StorageWizardMergeStep
                 cloudSync={cloudSync}
-                activeStore={displayTarget}
                 onEnableSync={() => finish(() => onEnableSync?.(showMessage))}
                 onDisableSync={() => finish(() => onDisableSync?.(showMessage))}
                 onDisconnect={() => finish(() => disconnect?.(showMessage))}
