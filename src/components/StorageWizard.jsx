@@ -182,8 +182,8 @@ const StorageWizard = ({
   const displayTarget = cloudSync?.projectId ? cloudSync : activeStore;
   const pill = resolveWizardPill({ mode, staged, cloudSync, t });
   const finish = async (action) => {
-    await action?.();
-    onBack?.();
+    const result = await action?.();
+    if (result !== false) onBack?.();
   };
 
   return (
@@ -267,7 +267,7 @@ const StorageWizard = ({
                 cloudSync={cloudSync}
                 activeStore={displayTarget}
                 onEnableSync={() => finish(() => onEnableSync?.(showMessage))}
-                onDisableSync={() => finish(onDisableSync)}
+                onDisableSync={() => finish(() => onDisableSync?.(showMessage))}
                 onDisconnect={() => finish(() => disconnect?.(showMessage))}
               />
             </>

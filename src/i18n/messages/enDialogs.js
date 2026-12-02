@@ -381,6 +381,8 @@ export const dialogMessages = {
     notInitialized: "Error: Bookmark store is not initialized. Please reload.",
     staleCopy: "Could not refresh bookmarks, so this is the last loaded copy.",
     staleCopyDetail: "Could not refresh bookmarks, so this is the last loaded copy. {detail}",
+    syncSettingFailed:
+      "Could not save your Cloud Sync setting to this browser's storage. Your current sync state is unchanged.",
   },
 
   // StoreFallbackScreen — web build without extension bookmarks API (#361, #409)

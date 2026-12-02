@@ -24,6 +24,47 @@ function metaFromTarget(config) {
   };
 }
 
+async function persistSyncEnabled(enabled, showMessage, fallbackShowMessage) {
+  const ok = await writeSyncEnabled(enabled);
+  const notify = typeof showMessage === "function" ? showMessage : fallbackShowMessage;
+  if (!ok) notify?.(getMessages()("store.syncSettingFailed"), "error");
+  return ok;
+}
+
+function buildOverlayHandlers({ meta, staged, isStale, setCloudSync, setSignIn, showMessage }) {
+  return {
+    onState: ({ status, error }) => {
+      if (isStale()) return;
+      setCloudSync((prev) => ({
+        ...prev,
+        ...meta,
+        configured: true,
+        enabled: status !== "paused",
+        status,
+        error: error ? error?.message || String(error) : null,
+      }));
+    },
+    onSignIn: (nextSignIn) => {
+      if (!isStale()) setSignIn(nextSignIn);
+    },
+    onAdopted: (count) => {
+      if (!isStale() && count > 0) {
+        showMessage?.(getMessages()("store.adoptedCloud", { count }), "info");
+      }
+    },
+    onError: (error) => {
+      if (isStale()) return;
+      const detail = error?.code || error?.message || String(error);
+      if (staged) {
+        setCloudSync(DEFAULT_CLOUD_SYNC);
+        showMessage?.(getMessages()("store.connectionFailed", { detail }), "error");
+      } else {
+        showMessage?.(getMessages()("store.staleCopyDetail", { detail }), "error");
+      }
+    },
+  };
+}
+
 /**
  * Manage optional Firebase sync overlay state, pausing, sign-in, and disconnect.
  */
@@ -77,35 +118,14 @@ export function useCloudSyncOverlay({ storeRef, showMessageRef, cancelledRef, en
         config: target.config,
         staged: target.staged,
         autoEnableLegacy: target.autoEnableLegacy,
-        onState: ({ status, error }) => {
-          if (isStale()) return;
-          setCloudSync((prev) => ({
-            ...prev,
-            ...meta,
-            configured: true,
-            enabled: status !== "paused",
-            status,
-            error: error ? error?.message || String(error) : null,
-          }));
-        },
-        onSignIn: (nextSignIn) => {
-          if (!isStale()) setSignIn(nextSignIn);
-        },
-        onAdopted: (count) => {
-          if (!isStale() && count > 0) {
-            showMessage?.(getMessages()("store.adoptedCloud", { count }), "info");
-          }
-        },
-        onError: (error) => {
-          if (isStale()) return;
-          const detail = error?.code || error?.message || String(error);
-          if (target.staged) {
-            setCloudSync(DEFAULT_CLOUD_SYNC);
-            showMessage?.(getMessages()("store.connectionFailed", { detail }), "error");
-          } else {
-            showMessage?.(getMessages()("store.staleCopyDetail", { detail }), "error");
-          }
-        },
+        ...buildOverlayHandlers({
+          meta,
+          staged: target.staged,
+          isStale,
+          setCloudSync,
+          setSignIn,
+          showMessage,
+        }),
       });
       overlayRef.current = overlay;
       await overlay.start();
@@ -116,34 +136,44 @@ export function useCloudSyncOverlay({ storeRef, showMessageRef, cancelledRef, en
   const enableCloudSync = useCallback(
     async (showMessage = showMessageRef.current) => {
       const token = overlayTokenRef.current;
-      await writeSyncEnabled(true);
-      if (cancelledRef.current || overlayTokenRef.current !== token) return;
-      if (!storeRef.current || !enableSync) return;
+      const notify = typeof showMessage === "function" ? showMessage : showMessageRef.current;
+      if (!(await persistSyncEnabled(true, notify))) return false;
+      if (cancelledRef.current || overlayTokenRef.current !== token) return false;
+      if (!storeRef.current || !enableSync) return true;
       const target = await resolveCloudSyncTarget();
-      if (cancelledRef.current || overlayTokenRef.current !== token) return;
-      await startOverlay(storeRef.current, target, showMessage);
+      if (cancelledRef.current || overlayTokenRef.current !== token) return false;
+      await startOverlay(storeRef.current, target, notify);
+      return true;
     },
     [cancelledRef, enableSync, showMessageRef, startOverlay, storeRef]
   );
 
-  const disableCloudSync = useCallback(async () => {
-    stopOverlay();
-    await writeSyncEnabled(false);
-    setSignIn(null);
-    setCloudSync((prev) =>
-      prev.configured
-        ? { ...prev, enabled: false, status: "paused", error: null }
-        : DEFAULT_CLOUD_SYNC
-    );
-  }, [stopOverlay]);
+  const disableCloudSync = useCallback(
+    async (showMessage = showMessageRef.current) => {
+      if (!(await persistSyncEnabled(false, showMessage, showMessageRef.current))) return false;
+      stopOverlay();
+      setSignIn(null);
+      setCloudSync((prev) =>
+        prev.configured
+          ? { ...prev, enabled: false, status: "paused", error: null }
+          : DEFAULT_CLOUD_SYNC
+      );
+      return true;
+    },
+    [showMessageRef, stopOverlay]
+  );
 
-  const disconnect = useCallback(async () => {
-    stopOverlay();
-    resetOverlayState();
-    await writeSyncEnabled(false);
-    await clearStoreChoice();
-    await clearStoreDraft();
-  }, [resetOverlayState, stopOverlay]);
+  const disconnect = useCallback(
+    async (showMessage = showMessageRef.current) => {
+      if (!(await persistSyncEnabled(false, showMessage, showMessageRef.current))) return false;
+      stopOverlay();
+      resetOverlayState();
+      await clearStoreChoice();
+      await clearStoreDraft();
+      return true;
+    },
+    [resetOverlayState, showMessageRef, stopOverlay]
+  );
 
   const sendSignInLink = useCallback(async (email) => {
     const overlay = overlayRef.current;

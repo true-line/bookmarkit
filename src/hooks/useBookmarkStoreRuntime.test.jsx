@@ -343,4 +343,43 @@ describe("useBookmarkStore Cloud Sync overlay runtime (#409 phase 3)", () => {
     expect(local1.teardown).toHaveBeenCalled();
     expect(seen.current.cloudSync).toMatchObject({ configured: false, status: "off" });
   });
+
+  it("keeps live sync running and reports an error when persisting pause fails", async () => {
+    localStorage.setItem(
+      "bm_store",
+      JSON.stringify({ type: "firebase", firebaseConfig: cfg("proj"), appId: "proj" })
+    );
+    localStorage.setItem("bm_sync_enabled", "true");
+    const local = statefulStore([]);
+    const cloud = statefulStore([]);
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
+    const showMessage = vi.fn();
+
+    const { seen } = observe(showMessage);
+    await waitFor(() => expect(seen.current.cloudSync.status).toBe("synced"));
+
+    const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    let ok;
+    try {
+      await act(async () => {
+        ok = await seen.current.disableCloudSync();
+      });
+    } finally {
+      setSpy.mockRestore();
+    }
+
+    expect(ok).toBe(false);
+    expect(cloud.teardown).not.toHaveBeenCalled();
+    expect(seen.current.cloudSync).toMatchObject({
+      configured: true,
+      enabled: true,
+      status: "synced",
+    });
+    expect(showMessage).toHaveBeenCalledWith(
+      expect.stringContaining("Could not save your Cloud Sync setting"),
+      "error"
+    );
+  });
 });
