@@ -869,3 +869,136 @@ describe("OptionsModal active-provider pill (#349)", () => {
     );
   });
 });
+
+describe("OptionsModal decomposed Agents & WebMCP integration (#400)", () => {
+  it("stages defaultAgentId with Reset & Done without breaking the settings draft", () => {
+    const onDefaultAgentIdChange = vi.fn();
+    render(
+      <OptionsModal
+        {...baseProps}
+        defaultAgentId="assistant"
+        onDefaultAgentIdChange={onDefaultAgentIdChange}
+      />
+    );
+
+    const agentSelect = screen.getByLabelText("Default Spotlight agent");
+    fireEvent.change(agentSelect, { target: { value: "librarian" } });
+    expect(onDefaultAgentIdChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Revert unsaved setting changes" }));
+    expect(agentSelect).toHaveValue("assistant");
+
+    fireEvent.change(agentSelect, { target: { value: "researcher" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onDefaultAgentIdChange).toHaveBeenCalledWith("researcher");
+  });
+
+  it("opens AgentEditorModal and WebMcpConfigModal without stacking dialogs or dropping unsaved Options edits", () => {
+    const onSaveAgentProfile = vi.fn();
+    const onUpdateWebMcpConfig = vi.fn();
+    const onChangeTheme = vi.fn();
+
+    render(
+      <OptionsModal
+        {...baseProps}
+        onThemeChange={onChangeTheme}
+        webMcpAvailable
+        webMcpEnabled
+        webMcpRegisteredCount={6}
+        onSaveAgentProfile={onSaveAgentProfile}
+        onUpdateWebMcpConfig={onUpdateWebMcpConfig}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText("Theme"), { target: { value: "dark" } });
+
+    // Open AgentEditorModal in place of OptionsModal (only 1 dialog live at a time)
+    fireEvent.click(screen.getByRole("button", { name: "Edit Assistant" }));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: "Edit Assistant" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save Agent" }));
+    expect(onSaveAgentProfile).toHaveBeenCalled();
+
+    // Options draft (Theme = dark) survives and focus restores to the trigger button
+    expect(screen.getByLabelText("Theme")).toHaveValue("dark");
+    expect(screen.getByRole("button", { name: "Edit Assistant" })).toHaveFocus();
+
+    // Open WebMcpConfigModal in place of OptionsModal
+    fireEvent.click(screen.getByRole("button", { name: "Configure WebMCP Tools…" }));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: "WebMCP Browser Agent Tools" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save WebMCP Settings" }));
+    expect(onUpdateWebMcpConfig).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Configure WebMCP Tools…" })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onChangeTheme).toHaveBeenCalledWith("dark");
+  });
+
+  it("restores focus and re-arms the narrow Options sheet trap after closing a sub-sheet", () => {
+    installViewport(false);
+    render(
+      <OptionsModal
+        {...baseProps}
+        webMcpAvailable
+        webMcpEnabled
+        webMcpRegisteredCount={6}
+        onUpdateWebMcpConfig={vi.fn()}
+      />
+    );
+
+    const configureBtn = screen.getByRole("button", { name: "Configure WebMCP Tools…" });
+    fireEvent.click(configureBtn);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog")).toHaveClass("ui-sheet");
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to Options" }));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Configure WebMCP Tools…" })).toHaveFocus();
+
+    // Tabbing from the last focusable button wraps to the first control inside the re-armed sheet
+    const sheet = screen.getByRole("dialog");
+    const doneBtn = screen.getByRole("button", { name: "Done" });
+    doneBtn.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(sheet.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(doneBtn);
+  });
+
+  it("withholds agent & WebMCP config edits until persisted agentConfigLoaded hydrates", () => {
+    const onDefaultAgentIdChange = vi.fn();
+    const { rerender } = render(
+      <OptionsModal
+        {...baseProps}
+        agentConfigLoaded={false}
+        defaultAgentId="assistant"
+        onDefaultAgentIdChange={onDefaultAgentIdChange}
+        webMcpAvailable
+        webMcpEnabled
+      />
+    );
+
+    expect(screen.getByLabelText("Default Spotlight agent")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "New Agent" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit Assistant" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Configure WebMCP Tools…" })).toBeDisabled();
+
+    // Done while unloaded does not clobber persisted agent config
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onDefaultAgentIdChange).not.toHaveBeenCalled();
+
+    rerender(
+      <OptionsModal
+        {...baseProps}
+        agentConfigLoaded
+        defaultAgentId="librarian"
+        onDefaultAgentIdChange={onDefaultAgentIdChange}
+        webMcpAvailable
+        webMcpEnabled
+      />
+    );
+    expect(screen.getByLabelText("Default Spotlight agent")).toBeEnabled();
+    expect(screen.getByLabelText("Default Spotlight agent")).toHaveValue("librarian");
+    expect(screen.getByRole("button", { name: "Configure WebMCP Tools…" })).toBeEnabled();
+  });
+});

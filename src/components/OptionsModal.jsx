@@ -1,10 +1,16 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { LLM_PROVIDERS, createLLM, isProviderReady, resolveProviderOptions } from "../llm/index.js";
+import { getCachedModels, probeConfigKey, setCachedModels } from "../llm/modelsCache.js";
 import { useDebounce } from "../hooks/useDebounce.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { useSidebarViewport } from "../hooks/useSidebarViewport.js";
+import { DEFAULT_AGENT_CONFIG, DEFAULT_AGENT_ID } from "../tools/agentProfiles.js";
+import AgentsSection from "./AgentsSection.jsx";
+import AgentEditorModal from "./AgentEditorModal.jsx";
 import KeyEncryptionSection from "./KeyEncryptionSection.jsx";
 import StorageSection from "./StorageSection.jsx";
+import ToolingSection from "./ToolingSection.jsx";
+import WebMcpConfigModal from "./WebMcpConfigModal.jsx";
 import { BackIcon } from "./icons.jsx";
 import { Button, IconButton, InputField, Modal, Typography } from "../design-system/index.js";
 import { useMessages } from "../i18n/index.js";
@@ -36,10 +42,7 @@ import { APP_LICENSE, APP_VERSION, LICENSES_URL, PRIVACY_POLICY_URL } from "../v
 // mockup's full-page sheet (#300's composition) — a back bar, the same body
 // with full-width fields, and the sticky Reset/Done footer.
 
-// ARCH-04: Module-level cache for listModels() results, keyed by "provider|apiKey|baseUrl".
-// A 5-minute TTL prevents hammering the models endpoint when the modal is repeatedly opened.
-const _modelsCache = {};
-const MODELS_CACHE_TTL = 5 * 60 * 1000;
+// Model-list caching is shared via `src/llm/modelsCache.js` (#400).
 
 // Section scaffolding shared with the help modal's reading: a 16px-row grid,
 // rising to a hairline divider and a 20px inset for every section after the
@@ -219,12 +222,7 @@ const isValidBaseUrl = (url) => {
   }
 };
 
-// The probe's identity: the provider and the two options reachability reads —
-// key and base URL. Model choice and the rest never reach the endpoint's
-// front door, so a probe concluded for one staging stays good across model
-// edits, and a stale conclusion can never green-light different options.
-const probeConfigKey = (provider, options = {}) =>
-  `${provider || ""}|${options.apiKey || ""}|${options.baseUrl || ""}`;
+// Shared `probeConfigKey` comes from `src/llm/modelsCache.js`.
 
 // #293: fold the live settings into a draft-or-snapshot, skipping the keys
 // the user has touched (those belong to the draft alone) and the keys
@@ -269,6 +267,19 @@ const OptionsModal = ({
   webMcpEnabled = false,
   webMcpAvailable = false,
   onWebMcpEnabledChange,
+  // #400: Built-in & custom agents + granular WebMCP tooling props.
+  agentConfigLoaded = true,
+  agentProfiles = DEFAULT_AGENT_CONFIG.profiles,
+  defaultAgentId = DEFAULT_AGENT_ID,
+  onDefaultAgentIdChange,
+  onSaveAgentProfile,
+  onDeleteAgentProfile,
+  onResetAgentProfile,
+  webMcpToolsets = DEFAULT_AGENT_CONFIG.webMcpToolsets,
+  webMcpDisabledTools = DEFAULT_AGENT_CONFIG.webMcpDisabledTools,
+  webMcpWritePolicy = DEFAULT_AGENT_CONFIG.webMcpWritePolicy,
+  webMcpRegisteredCount = null,
+  onUpdateWebMcpConfig,
   // #360: the Storage section reads the active store and launches the wizard
   // page; both live outside this dialog (decomposed, do-not-grow).
   activeStore = null,
@@ -292,6 +303,8 @@ const OptionsModal = ({
   // #290: the mockup's chosen-file status — the picked file's name, "No file
   // chosen" before one is.
   const [chosenFileName, setChosenFileName] = useState(null);
+  const [editingAgentTarget, setEditingAgentTarget] = useState(null);
+  const [webMcpConfigOpen, setWebMcpConfigOpen] = useState(false);
   const fileInputRef = useRef(null);
 
   // #293: the draft. One snapshot of the at-open settings; every field edits
@@ -305,7 +318,20 @@ const OptionsModal = ({
   // clobbers what is staged.
   const isDialogViewport = useSidebarViewport();
   const sheetRef = useRef(null);
-  useFocusTrap(sheetRef, !isDialogViewport);
+  const subDialogOpen = Boolean(editingAgentTarget || webMcpConfigOpen);
+  const pendingTriggerFocusRef = useRef(null);
+  // Tear down the Options sheet trap while a sub-dialog replaces it so narrow
+  // viewports never hold two live traps or capture a detached container node.
+  useFocusTrap(sheetRef, !isDialogViewport && !subDialogOpen);
+  useEffect(() => {
+    if (subDialogOpen || !pendingTriggerFocusRef.current) return;
+    const key = pendingTriggerFocusRef.current;
+    pendingTriggerFocusRef.current = null;
+    const target = Array.from(document.querySelectorAll("[data-subdialog-trigger]")).find(
+      (el) => el.dataset.subdialogTrigger === key
+    );
+    target?.focus();
+  }, [subDialogOpen, isDialogViewport]);
   const sheetTitleId = useId();
   const dirtyKeys = useRef(new Set());
   const [openValues, setOpenValues] = useState(() => ({
@@ -317,6 +343,7 @@ const OptionsModal = ({
     effects,
     remoteFavicons,
     webMcpEnabled,
+    defaultAgentId,
   }));
   const [draft, setDraft] = useState(() => ({
     provider,
@@ -327,6 +354,7 @@ const OptionsModal = ({
     effects,
     remoteFavicons,
     webMcpEnabled,
+    defaultAgentId,
   }));
   const patchDraft = (patch) => {
     for (const key of Object.keys(patch)) dirtyKeys.current.add(key);
@@ -368,6 +396,7 @@ const OptionsModal = ({
       effects,
       remoteFavicons,
       webMcpEnabled,
+      defaultAgentId,
     };
     setOpenValues((prev) => syncUntouched(prev, dirtyKeys.current, source));
     setDraft((prev) => syncUntouched(prev, dirtyKeys.current, source));
@@ -380,7 +409,12 @@ const OptionsModal = ({
     effects,
     remoteFavicons,
     webMcpEnabled,
+    defaultAgentId,
   ]);
+  const enabledAgentProfiles = agentProfiles.filter((profile) => profile?.enabled !== false);
+  const normalizedDefaultAgentId = enabledAgentProfiles.some((p) => p.id === draft.defaultAgentId)
+    ? draft.defaultAgentId
+    : (enabledAgentProfiles[0]?.id ?? DEFAULT_AGENT_ID);
   const commitDraft = () => {
     onChange?.(draft.provider);
     // The patch names its provider: it belongs to the staged choice, which
@@ -392,6 +426,9 @@ const OptionsModal = ({
     onEffectsChange?.(draft.effects);
     onRemoteFaviconsChange?.(draft.remoteFavicons);
     onWebMcpEnabledChange?.(draft.webMcpEnabled);
+    if (agentConfigLoaded && dirtyKeys.current.has("defaultAgentId")) {
+      onDefaultAgentIdChange?.(normalizedDefaultAgentId);
+    }
     onClose?.();
   };
 
@@ -477,11 +514,11 @@ const OptionsModal = ({
       return;
     }
 
-    // ARCH-04: Check module-level cache before making a network request
+    // ARCH-04: Check shared cache before making a network request
     if (!forceRefresh) {
-      const cached = _modelsCache[cacheKey];
-      if (cached && Date.now() < cached.expiresAt) {
-        setModels(cached.models);
+      const cached = getCachedModels(draft.provider, effective);
+      if (cached) {
+        setModels(cached);
         setProbeKey(cacheKey);
         setProbeState("ok");
         return;
@@ -501,8 +538,7 @@ const OptionsModal = ({
       const llm = createLLM(draft.provider, opts);
       const list = (await llm.listModels?.()) || [];
       const models = Array.isArray(list) ? list : [];
-      // Store in module-level cache with TTL
-      _modelsCache[cacheKey] = { models, expiresAt: Date.now() + MODELS_CACHE_TTL };
+      setCachedModels(draft.provider, effective, models);
       if (seq === probeSeq.current) {
         setModels(models);
         setProbeState("ok");
@@ -976,39 +1012,34 @@ const OptionsModal = ({
           </span>
         </label>
       </section>
-      {/* #212: agent access — who may read the collection is the user's
-          call, so like favicons it is a choice, made explicitly, and off
-          until made. */}
-      <section style={sectionDivided} aria-labelledby="options-agents-heading">
-        <Typography variant="headline-sm" as="h3" id="options-agents-heading" style={headingStyle}>
-          {t("options.agentAccessHeading")}
-        </Typography>
-        <label
-          className={`ui-settings-row flex items-start gap-3 ${
-            webMcpAvailable ? "cursor-pointer" : ""
-          }`}
-        >
-          <input
-            type="checkbox"
-            checked={draft.webMcpEnabled}
-            disabled={!webMcpAvailable}
-            onChange={(e) => patchDraft({ webMcpEnabled: e.target.checked })}
-            className="mt-0.5 disabled:cursor-not-allowed"
-            style={{ accentColor: "var(--ui-primary-container)" }}
-          />
-          <span className="flex flex-col gap-0.5">
-            <span
-              className="ui-type-label-md"
-              style={webMcpAvailable ? undefined : { color: "var(--ui-on-surface-variant)" }}
-            >
-              {t("options.webMcpLabel")}
-            </span>
-            <span className="ui-type-body-sm" style={{ color: "var(--ui-on-surface-variant)" }}>
-              {webMcpAvailable ? t("options.webMcpHint") : t("options.webMcpUnavailable")}
-            </span>
-          </span>
-        </label>
-      </section>
+      <AgentsSection
+        profiles={agentProfiles}
+        defaultAgentId={normalizedDefaultAgentId}
+        disabled={!agentConfigLoaded}
+        onDefaultAgentIdChange={(nextId) => patchDraft({ defaultAgentId: nextId })}
+        onEditAgent={(profile) => {
+          if (!agentConfigLoaded) return;
+          pendingTriggerFocusRef.current = `edit-agent:${profile.id}`;
+          setEditingAgentTarget({ isNew: false, profile });
+        }}
+        onNewAgent={() => {
+          if (!agentConfigLoaded) return;
+          pendingTriggerFocusRef.current = "new-agent";
+          setEditingAgentTarget({ isNew: true, profile: null });
+        }}
+      />
+      <ToolingSection
+        webMcpEnabled={draft.webMcpEnabled}
+        webMcpAvailable={webMcpAvailable}
+        disabled={!agentConfigLoaded}
+        registeredToolCount={webMcpRegisteredCount}
+        onToggleEnabled={(checked) => patchDraft({ webMcpEnabled: checked })}
+        onConfigure={() => {
+          if (!agentConfigLoaded) return;
+          pendingTriggerFocusRef.current = "configure-webmcp";
+          setWebMcpConfigOpen(true);
+        }}
+      />
       {/* #360: the mockup's Storage & Firebase Sync section — the active
           store as a pill and the wizard launcher. */}
       <StorageSection activeStore={activeStore} onConfigure={onOpenStorageWizard} />
@@ -1110,6 +1141,34 @@ const OptionsModal = ({
       </div>
     </Modal>
   ) : null;
+
+  if (editingAgentTarget) {
+    return (
+      <AgentEditorModal
+        profile={editingAgentTarget.isNew ? null : editingAgentTarget.profile}
+        existingIds={agentProfiles.map((item) => item.id)}
+        allProviderOptions={allProviderOptions}
+        defaultProvider={draft.provider}
+        defaultProviderOptions={draft.providerOptions}
+        onSave={onSaveAgentProfile}
+        onDelete={onDeleteAgentProfile}
+        onReset={onResetAgentProfile}
+        onClose={() => setEditingAgentTarget(null)}
+      />
+    );
+  }
+
+  if (webMcpConfigOpen) {
+    return (
+      <WebMcpConfigModal
+        webMcpToolsets={webMcpToolsets}
+        webMcpDisabledTools={webMcpDisabledTools}
+        webMcpWritePolicy={webMcpWritePolicy}
+        onSave={onUpdateWebMcpConfig}
+        onClose={() => setWebMcpConfigOpen(false)}
+      />
+    );
+  }
 
   // #293: below `lg` the dialog is the mockup's full-page sheet — a back
   // bar, the same body with the fields run full width, and the sticky

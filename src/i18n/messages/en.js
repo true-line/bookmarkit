@@ -14,11 +14,13 @@
 import { listMessages } from "./enList.js";
 import { dialogMessages } from "./enDialogs.js";
 import { surfaceMessages } from "./enModals.js";
+import { toolingSurfaceMessages } from "./enTooling.js";
 import { wizardMessages } from "./enWizard.js";
 
 export default {
   ...listMessages,
   ...dialogMessages,
   ...surfaceMessages,
+  ...toolingSurfaceMessages,
   ...wizardMessages,
 };

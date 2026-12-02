@@ -361,8 +361,8 @@ export const surfaceMessages = {
     // unreachable or refused the key, so nothing reads as active.
     unavailableProvider: "Provider unavailable",
     webMcpHint:
-      "Off by default. When on, this tab offers two read-only tools — search and folder listing — to AI agents running in this browser, for as long as it stays open. Agents can look, never change or fetch anything. Requires a browser with WebMCP enabled.",
-    webMcpLabel: "Let browser agents search my bookmarks",
+      "Off by default. When on, browser agents on this tab start with read-only access and only expose the toolsets and write guardrail you configure below.",
+    webMcpLabel: "Enable WebMCP browser agent access",
     webMcpUnavailable:
       "This browser does not expose WebMCP, so there is nothing to turn on here yet.",
   },

@@ -2253,6 +2253,109 @@ textarea {
   }
 }
 
+/* #400: Options Agents & WebMCP configuration UI */
+.ui-agent-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ui-agent-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--ui-surface-container-low);
+  border: 1px solid var(--ui-outline-variant);
+  border-radius: var(--ui-radius-md);
+  text-align: start;
+}
+.ui-agent-card-main {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.ui-agent-card-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ui-on-surface);
+}
+.ui-agent-card-desc {
+  margin: 0;
+  color: var(--ui-on-surface-variant);
+  font: var(--ui-type-body-sm);
+}
+.ui-agent-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-2);
+  color: var(--ui-on-surface-variant);
+  background: var(--ui-surface-container);
+  border: 1px solid var(--ui-outline-variant);
+  border-radius: var(--ui-radius-pill);
+  font: var(--ui-type-label-sm);
+}
+.ui-risk-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ui-risk-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--ui-radius-pill);
+  font: var(--ui-type-label-sm);
+  border: 1px solid var(--ui-outline-variant);
+  color: var(--ui-on-surface-variant);
+  background: var(--ui-surface-container);
+}
+.ui-risk-badge--propose,
+.ui-risk-badge--write {
+  color: var(--ui-on-tertiary-container);
+  background: var(--ui-tertiary-container);
+}
+.ui-risk-badge--destructive,
+.ui-risk-badge--network {
+  color: var(--ui-on-error-container);
+  background: var(--ui-error-container);
+  border-color: color-mix(in srgb, var(--ui-error) 35%, transparent);
+}
+.ui-trust-callout {
+  padding: var(--space-2) var(--space-3);
+  color: var(--ui-on-error-container);
+  background: var(--ui-error-container);
+  border: 1px solid color-mix(in srgb, var(--ui-error) 30%, transparent);
+  border-radius: var(--ui-radius-md);
+  font: var(--ui-type-body-sm);
+  text-align: start;
+}
+.ui-tool-override-list {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  background: var(--ui-surface-container-low);
+  border: 1px solid var(--ui-outline-variant);
+  border-radius: var(--ui-radius-md);
+}
+.ui-tool-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-2);
+  cursor: pointer;
+}
+.ui-tool-name {
+  font: var(--ui-type-mono-sm);
+  color: var(--ui-on-surface);
+}
+
 .ui-error-fallback {
   padding: 2.5rem var(--space-4);
   text-align: center;
