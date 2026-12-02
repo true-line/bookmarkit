@@ -207,7 +207,7 @@ async function loadReconcileInputs({
   if (tombstonesChanged(localTombs, latestTombs)) {
     localList = await local.list();
     if (!isActive()) return null;
-    localTombs = latestTombs;
+    localTombs = new Map(Object.entries(tombstones.read()));
   }
   if (localList.length === 0 && localTombs.size === 0 && syncedBase.size > 0) return null;
   return { localList, localTombs, clouds: snapshot.live, cloudTombs: snapshot.tombs };

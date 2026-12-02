@@ -1,4 +1,3 @@
-import React from "react";
 import CloudSyncBar from "./CloudSyncBar.jsx";
 
 export default {

@@ -406,4 +406,33 @@ describe("cloudSyncOverlay (#409 phase 3)", () => {
     });
     expect(states[states.length - 1]).toEqual({ status: "synced" });
   });
+
+  it("aborts retry and skips legacy cleanup when verification read fails after partial bulkAdd", async () => {
+    const baseLocal = makeLocalStore();
+    let listCalls = 0;
+    const local = {
+      ...baseLocal,
+      list: vi.fn(async () => {
+        listCalls += 1;
+        if (listCalls >= 2) throw new Error("verification read failed");
+        return baseLocal.list();
+      }),
+      create: vi.fn(baseLocal.create),
+      bulkAdd: vi.fn(async (items) => {
+        await baseLocal.create(items[0]);
+        throw new Error("partial Chrome failure");
+      }),
+    };
+    const cloud = makeCloudStore([
+      { id: "leg-1", title: "Legacy 1", url: "https://l1.example", tags: [], folder: "" },
+      { id: "leg-2", title: "Legacy 2", url: "https://l2.example", tags: [], folder: "" },
+    ]);
+
+    const { adoptedCount, legacyIds } = await adoptLegacyCloudBookmarks({ local, cloud });
+
+    expect(adoptedCount).toBe(0);
+    expect(legacyIds).toEqual([]);
+    // Only leg-1 landed inside bulkAdd; fallback must not duplicate via local.create.
+    expect(local.create).toHaveBeenCalledTimes(0);
+  });
 });

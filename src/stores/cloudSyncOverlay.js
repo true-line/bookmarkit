@@ -52,14 +52,19 @@ async function applyLegacyBatch({ local, batch, useBulkAdd, failedDocs }) {
     try {
       await local.bulkAdd(payloads);
       return batch.length;
-    } catch {
-      const currentLocal = await local.list().catch(() => null);
-      if (Array.isArray(currentLocal)) {
-        remaining = filterDuplicateImports(batch, currentLocal).bookmarks;
-        preAdopted = batch.length - remaining.length;
-        const remainingSet = new Set(remaining);
-        remainingPayloads = payloads.filter((_, i) => remainingSet.has(batch[i]));
+    } catch (bulkError) {
+      let currentLocal;
+      try {
+        currentLocal = await local.list();
+      } catch (readError) {
+        console.warn("Failed to verify partial legacy cloud adoption batch:", readError, bulkError);
+        batch.forEach((doc) => failedDocs.add(doc));
+        return 0;
       }
+      remaining = filterDuplicateImports(batch, currentLocal || []).bookmarks;
+      preAdopted = batch.length - remaining.length;
+      const remainingSet = new Set(remaining);
+      remainingPayloads = payloads.filter((_, i) => remainingSet.has(batch[i]));
     }
   }
 

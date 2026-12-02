@@ -1167,4 +1167,58 @@ describe("syncEngine (#409 phase 4 — tombstones and 3-way conflict resolution)
     expect(cloud.docs.size).toBe(4);
     engine.stop();
   });
+
+  it("re-reads tombstones after the guarded local list() so concurrent deletions are not recreated", async () => {
+    const local = localStore();
+    const tombstones = local.tombstones;
+    local.items = [
+      bm(410, { title: "First Del", updatedAt: daysAgo(2) }),
+      bm(411, { title: "Second Del", updatedAt: daysAgo(2) }),
+    ];
+    const cloud = cloudStore();
+    cloud.docs.set(UUID(410), bm(410, { title: "First Del", updatedAt: daysAgo(2) }));
+    cloud.docs.set(UUID(411), bm(411, { title: "Second Del", updatedAt: daysAgo(2) }));
+
+    let releaseCloud;
+    const cloudGate = new Promise((resolve) => {
+      releaseCloud = resolve;
+    });
+    const realCloudList = cloud.list.bind(cloud);
+    let cloudCalls = 0;
+    cloud.list = async () => {
+      cloudCalls += 1;
+      if (cloudCalls === 1) await cloudGate;
+      return realCloudList();
+    };
+
+    const realLocalList = local.list.bind(local);
+    let localCalls = 0;
+    let triggerSecondDelete = false;
+    local.list = async () => {
+      localCalls += 1;
+      const items = await realLocalList();
+      if (localCalls === 2 && triggerSecondDelete) {
+        triggerSecondDelete = false;
+        const second = local.items.find((b) => b.uuid === UUID(411));
+        await local.removeMany([second.id]);
+        return realLocalList();
+      }
+      return items;
+    };
+
+    const engine = createSyncEngine({ local, cloud, tombstones });
+    const startPromise = engine.start();
+    await settle();
+    const first = local.items.find((b) => b.uuid === UUID(410));
+    await local.removeMany([first.id]);
+    triggerSecondDelete = true;
+    releaseCloud();
+    await startPromise;
+    await settle();
+
+    expect(local.items).toHaveLength(0);
+    expect(cloud.docs.get(UUID(410))).toMatchObject({ deleted: true });
+    expect(cloud.docs.get(UUID(411))).toMatchObject({ deleted: true });
+    engine.stop();
+  });
 });
