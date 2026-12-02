@@ -76,4 +76,35 @@ describe("syncSetting (#409)", () => {
       autoEnableLegacy: false,
     });
   });
+
+  it("falls back to build-time Firebase defaults when no bm_store is persisted", async () => {
+    const buildDefaults = {
+      buildTimeFirebase: true,
+      buildTimeConfig: { apiKey: "bt-key", projectId: "bt-proj" },
+      buildTimeAppId: "bt-app",
+      buildTimeAuthToken: "tok",
+    };
+
+    await expect(resolveCloudSyncTarget(buildDefaults)).resolves.toMatchObject({
+      staged: false,
+      paused: false,
+      autoEnableLegacy: true,
+      config: {
+        type: "firebase",
+        appId: "bt-app",
+        initialAuthToken: "tok",
+        firebaseConfig: { apiKey: "bt-key", projectId: "bt-proj" },
+      },
+    });
+
+    await writeSyncEnabled(false);
+    await expect(resolveCloudSyncTarget(buildDefaults)).resolves.toMatchObject({
+      staged: false,
+      paused: true,
+      autoEnableLegacy: false,
+    });
+
+    await writeStoreChoice({ type: "local" });
+    await expect(resolveCloudSyncTarget(buildDefaults)).resolves.toBeNull();
+  });
 });

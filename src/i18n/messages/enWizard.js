@@ -59,8 +59,7 @@ export const wizardMessages = {
     loginSending: "Sending…",
     mergeLiveBody:
       "Cloud Sync is active with {cloud}. Changes in Chrome bookmarks mirror automatically.",
-    mergePausedBody:
-      "Cloud Sync for {cloud} is paused. Your Chrome bookmarks stay live and local.",
+    mergePausedBody: "Cloud Sync for {cloud} is paused. Your Chrome bookmarks stay live and local.",
     mergeSyncedNote:
       "Saves, edits, folder moves, and deletes mirror between this Chrome profile and Firestore while sync is on.",
     panelLabel: "Wizard step",

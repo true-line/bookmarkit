@@ -116,6 +116,7 @@ export function createCloudSyncOverlay({
   onError,
 }) {
   let stopped = false;
+  const isStopped = () => stopped;
   let cloud = null;
   let engine = null;
   let unsubPending = null;
@@ -169,7 +170,7 @@ export function createCloudSyncOverlay({
     if (stopped) return;
 
     const { createSyncEngine } = await import("./syncEngine.js");
-    if (stopped) return;
+    if (isStopped() || !cloud) return;
 
     engine = createSyncEngine({ local, cloud, onState });
     await engine.start();
