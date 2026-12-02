@@ -230,6 +230,8 @@ export const dialogMessages = {
     renamedFolderCount: "{count} bookmark(s) now in {folder}.",
     reorderedAsc: "Reordered ascending by {field} and saved.",
     reorderedDesc: "Reordered descending by {field} and saved.",
+    replaceAllEmptyRefused:
+      "Replace all cancelled — no valid bookmarks were found in the import data. Your collection was not changed.",
     selectToDelete: "Please select bookmark(s) to delete.",
     stopCheck: "Stop Check",
     summarySelected: "{count} selected | {summary}",

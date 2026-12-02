@@ -262,6 +262,10 @@ export const surfaceMessages = {
       one: "This will add <strong>{count}</strong> bookmark to your collection.",
       other: "This will add <strong>{count}</strong> bookmarks to your collection.",
     },
+    willReplace: {
+      one: "This will replace your collection with <strong>{count}</strong> bookmark.",
+      other: "This will replace your collection with <strong>{count}</strong> bookmarks.",
+    },
   },
 
   // OptionsModal

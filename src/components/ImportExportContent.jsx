@@ -238,7 +238,7 @@ const ImportExportContent = ({
 
   // UX-04: Execute confirmed import
   const executeImport = async () => {
-    if (!pendingImport) return;
+    if (!pendingImport || !effectiveImport || effectiveImport.count === 0) return;
     try {
       // JSON and Markdown hand the store the normalized entries; HTML hands
       // the file text it parses itself — await so status is only shown after

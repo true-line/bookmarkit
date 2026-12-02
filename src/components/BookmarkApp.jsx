@@ -9,11 +9,8 @@ import {
   hasActiveFilters,
   smartViewFilters,
 } from "../utils/manualFilters.js";
-import {
-  filterDuplicateImports,
-  findDuplicatePairs,
-  getDuplicateKey,
-} from "../utils/duplicates.js";
+import { findDuplicatePairs, getDuplicateKey } from "../utils/duplicates.js";
+import { executeHtmlImport, executeJsonImport } from "../utils/importHandlers.js";
 import {
   dissolveFolderPatches,
   followFolderMove,
@@ -33,11 +30,9 @@ import { currentSmartView, isViewWorthSaving, matchingViewId } from "../utils/sm
 import { useSemanticDedupe } from "../hooks/useSemanticDedupe.js";
 import { isSafeHttpUrl } from "../utils/url.js";
 import { hasVisibleRunContent } from "../utils/agentSteps.js";
-import { parseNetscapeHtml } from "../utils/netscapeBookmarks.js";
 import { remoteFaviconsEnabled, setRemoteFaviconsEnabled } from "../utils/favicon.js";
 import { effectsEnabled, setEffectsEnabled } from "../utils/effects.js";
 import { listViewMode, setListViewMode } from "../utils/listView.js";
-import { readImportedBookmarks } from "../utils/importedBookmarks.js";
 import { useAgentConfig } from "../hooks/useAgentConfig.js";
 import {
   canRunWhileLocked,
@@ -100,27 +95,6 @@ import AgentSpotlightBar from "./AgentSpotlightBar.jsx";
 // compositions live in index.css.
 import { Button, IconButton } from "../design-system/index.js";
 import { CopiesIcon, HealthIcon, SettingsIcon, SwapIcon } from "./icons.jsx";
-
-// The import result as complete message templates; `t` comes from the component
-// (the translator is plain function, so helpers outside the tree can use it).
-const getImportResultMessage = (t, importedCount, skippedCount, emptyMessage) => {
-  if (importedCount > 0) {
-    const skipped = skippedCount > 0 ? ` ${t("app.importSkipped", { count: skippedCount })}` : "";
-    return {
-      message: `${t("app.importedCount", { count: importedCount })}${skipped}`,
-      type: "success",
-    };
-  }
-
-  if (skippedCount > 0) {
-    return {
-      message: `${t("app.importNone")} ${t("app.importSkipped", { count: skippedCount })}`,
-      type: "info",
-    };
-  }
-
-  return { message: emptyMessage, type: "info" };
-};
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -1365,76 +1339,36 @@ const BookmarkApp = () => {
 
   // ─── Import handlers ─────────────────────────────────────────────────────────
   const handleImportJson = useCallback(
-    async (arr, replaceAll = false, skipExisting = true) => {
-      const existing = replaceAll ? [] : bookmarks;
-      // #25: The dialog already ran the array through readImportedBookmarks, but
-      // this is the store-facing edge, so it validates rather than assuming.
-      // #11 lives there too: only entries with a safe http(s) URL survive.
-      const { bookmarks: safe } = readImportedBookmarks(arr);
-      // #287: skip-existing is the confirm dialog's choice, but skipping stays
-      // the default here so a caller that forgets to pass the choice cannot
-      // double-import what the library already holds.
-      const { bookmarks: bookmarksToImport, skippedCount } = skipExisting
-        ? filterDuplicateImports(safe, existing)
-        : { bookmarks: safe, skippedCount: 0 };
-
-      if (replaceAll) {
-        await saveAllBookmarks(bookmarksToImport);
-      } else if (bookmarksToImport.length > 0) {
-        await appendBookmarks(bookmarksToImport);
-      }
-
-      const result = getImportResultMessage(
+    (arr, replaceAll = false, skipExisting = true) =>
+      executeJsonImport({
+        arr,
+        bookmarks,
+        replaceAll,
+        skipExisting,
+        saveAllBookmarks,
+        appendBookmarks,
+        showMessage: showCustomMessage,
+        onComplete: handleImportExportClose,
+        clearLastAction: () => setLastAction(null),
         t,
-        bookmarksToImport.length,
-        skippedCount,
-        t("app.noBookmarksInData")
-      );
-      showCustomMessage(result.message, result.type);
-      handleImportExportClose();
-      setLastAction(null);
-    },
+      }),
     [appendBookmarks, bookmarks, handleImportExportClose, saveAllBookmarks, t]
   );
 
   const handleImportHtml = useCallback(
-    async (html, replaceAll = false, skipExisting = true) => {
-      try {
-        const importedBookmarks = parseNetscapeHtml(html);
-
-        // #11: only import links with a safe http(s) URL.
-        const safeBookmarks = importedBookmarks.filter((b) => isSafeHttpUrl(b.url));
-        const existing = replaceAll ? [] : bookmarks;
-        // #287: same skip-existing contract as the JSON edge above.
-        const { bookmarks: bookmarksToImport, skippedCount } = skipExisting
-          ? filterDuplicateImports(safeBookmarks, existing)
-          : { bookmarks: safeBookmarks, skippedCount: 0 };
-
-        if (replaceAll) {
-          await saveAllBookmarks(bookmarksToImport);
-        } else if (bookmarksToImport.length > 0) {
-          await appendBookmarks(bookmarksToImport);
-        }
-
-        if (safeBookmarks.length > 0) {
-          const result = getImportResultMessage(
-            t,
-            bookmarksToImport.length,
-            skippedCount,
-            t("app.noBookmarksInHtml")
-          );
-          showCustomMessage(result.message, result.type);
-        } else {
-          showCustomMessage(t("app.noBookmarksInHtml"), "info");
-        }
-        setLastAction(null);
-      } catch (e) {
-        console.error("Error parsing HTML bookmarks:", e);
-        showCustomMessage(t("app.htmlParseFailed"), "error");
-      } finally {
-        handleImportExportClose();
-      }
-    },
+    (html, replaceAll = false, skipExisting = true) =>
+      executeHtmlImport({
+        html,
+        bookmarks,
+        replaceAll,
+        skipExisting,
+        saveAllBookmarks,
+        appendBookmarks,
+        showMessage: showCustomMessage,
+        onComplete: handleImportExportClose,
+        clearLastAction: () => setLastAction(null),
+        t,
+      }),
     [appendBookmarks, bookmarks, handleImportExportClose, saveAllBookmarks, t]
   );
 
