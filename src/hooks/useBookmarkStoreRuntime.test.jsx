@@ -1,316 +1,385 @@
-import React, { useEffect } from "react";
+import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, waitFor, act } from "@testing-library/react";
-import { useBookmarkStore } from "./useBookmarkStore.js";
-import {
-  STORE_DRAFT_KEY,
-  STORE_SETTING_KEY,
-  clearStoreDraft,
-  writeStoreChoice,
-  writeStoreDraft,
-} from "../stores/storeSetting.js";
 
-const getStore = vi.fn();
 vi.mock("../stores/index.js", () => ({
-  getStore: (...args) => getStore(...args),
-  STORE_TYPES: { LOCAL: "local", FIREBASE: "firebase" },
+  STORE_TYPES: { LOCAL: "local", FIREBASE: "firebase", CHROME: "chrome" },
+  getStore: vi.fn(),
 }));
 
-// The #360 flows: the persisted choice is read before the factory, a staged
-// connection proves itself before it is adopted, the merge decision stops the
-// flow on a non-empty cloud store, and switching stores releases the one being
-// left. getStore is the seam; the storage keys are read and written for real.
+import { getStore } from "../stores/index.js";
+import { useBookmarkStore } from "./useBookmarkStore.js";
 
-const config = (projectId) => ({
-  apiKey: `AIza-${projectId}`,
-  authDomain: `${projectId}.firebaseapp.com`,
-  projectId,
-  appId: `1:000:web:${projectId}`,
-});
+const cfg = (id = "proj") => ({ apiKey: "key", authDomain: `${id}.example`, projectId: id });
 
-// A firebase-shaped store for the adopted/staged connection: init resolves,
-// the first read is the test's answer, and bulkAdd is observable.
-const firebaseStore = ({ firstRead = [], initError = null } = {}) => {
-  const store = {
-    init: vi.fn(() => (initError ? Promise.reject(initError) : Promise.resolve())),
-    list: vi.fn().mockResolvedValue(firstRead),
-    subscribe: vi.fn((cb) => {
-      store.push = cb;
-      return () => {};
+function statefulStore(initial = [], extra = {}) {
+  let items = initial.map((x) => ({ ...x }));
+  const subs = new Set();
+  const notify = () => subs.forEach((fn) => fn(items.map((x) => ({ ...x }))));
+  return {
+    init: vi.fn().mockResolvedValue(undefined),
+    list: vi.fn(async () => items.map((x) => ({ ...x }))),
+    subscribe: vi.fn((fn) => {
+      subs.add(fn);
+      return () => subs.delete(fn);
     }),
-    bulkAdd: vi.fn(async (items) => {
-      // The real bulk write notifies through the subscription, once, with the
-      // finished collection — the fake must do the same or the UI never sees
-      // the upload land.
-      const added = items.map((b, i) => ({ ...b, id: `cloud-${i}` }));
-      store.items = [...(store.items || []), ...added];
-      store.push?.(store.items);
-      return added;
+    emit: (next) => {
+      items = next.map((x) => ({ ...x }));
+      notify();
+    },
+    create: vi.fn(async (data) => {
+      const created = { id: data.id || data.uuid || `id-${items.length + 1}`, ...data };
+      items.push(created);
+      notify();
+      return created;
     }),
-    sendSignInLink: vi.fn().mockResolvedValue(undefined),
-    signOut: vi.fn().mockResolvedValue(undefined),
+    update: vi.fn(async (id, patch) => {
+      items = items.map((x) => (x.id === id ? { ...x, ...patch } : x));
+      notify();
+    }),
+    putMany: vi.fn(async (docs) => {
+      for (const doc of docs) {
+        const docId = doc.uuid;
+        const nextDoc = { ...doc, id: docId };
+        const idx = items.findIndex((x) => (x.uuid || x.id) === docId);
+        if (idx >= 0) items[idx] = nextDoc;
+        else items.push(nextDoc);
+      }
+      notify();
+    }),
+    remove: vi.fn(async (id) => {
+      items = items.filter((x) => x.id !== id);
+      notify();
+    }),
+    removeMany: vi.fn(async (ids) => {
+      const drop = new Set(ids);
+      items = items.filter((x) => !drop.has(x.id));
+      notify();
+    }),
+    bulkAdd: vi.fn(),
+    bulkReplace: vi.fn(),
+    reorderBookmarks: vi.fn(),
     teardown: vi.fn(),
-    items: [],
-    push: null,
+    ...extra,
   };
-  return store;
-};
+}
 
-const localStore = ({ firstRead = [] } = {}) => ({
-  init: vi.fn().mockResolvedValue(undefined),
-  list: vi.fn().mockResolvedValue(firstRead),
-  subscribe: vi.fn(() => {}),
-  teardown: vi.fn(),
-});
-
-const observe = (showMessage = () => {}) => {
+function observe(showMessage, options) {
   const seen = { current: null };
-  const Probe = () => {
-    const store = useBookmarkStore();
-    seen.current = store;
-    useEffect(() => store.init(showMessage), []);
+  const Harness = () => {
+    const hook = useBookmarkStore(undefined, options);
+    seen.current = hook;
+    React.useEffect(() => hook.init(showMessage), []);
     return null;
   };
-  render(<Probe />);
-  return seen;
-};
+  return { ...render(<Harness />), seen };
+}
 
-beforeEach(() => {
-  getStore.mockReset();
-  localStorage.clear();
-  // The hook refuses to open the local store without the bookmarks API (#361),
-  // so these tests stand in the extension environment it targets.
-  globalThis.chrome = { bookmarks: {} };
-});
-
-afterEach(() => {
-  clearStoreDraft();
-  localStorage.clear();
-  delete globalThis.chrome;
-});
-
-describe("useBookmarkStore's runtime store selection (#360)", () => {
-  it("opens the store the committed setting names, with its options", async () => {
-    await writeStoreChoice({ type: "firebase", firebaseConfig: config("proj"), appId: "proj" });
-    const store = firebaseStore({ firstRead: [{ id: "c1", url: "https://cloud.test/" }] });
-    getStore.mockResolvedValue(store);
-
-    const seen = observe();
-
-    await waitFor(() => expect(seen.current.storeRef.current).toBe(store));
-    expect(getStore).toHaveBeenCalledWith(
-      "firebase",
-      expect.objectContaining({ firebaseConfig: config("proj"), appId: "proj" })
-    );
-    expect(seen.current.activeStore).toMatchObject({ type: "firebase", projectId: "proj" });
-    expect(seen.current.bookmarks).toEqual([{ id: "c1", url: "https://cloud.test/" }]);
-    // Adoption does not apply to an already-committed choice.
-    expect(seen.current.mergeAsk).toBeNull();
-    expect(store.bulkAdd).not.toHaveBeenCalled();
+describe("useBookmarkStore Cloud Sync overlay runtime (#409 phase 3)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    getStore.mockReset();
+    globalThis.chrome = { bookmarks: {} };
   });
 
-  it("keeps the build-time Firebase wiring as the deployment default", async () => {
-    const store = firebaseStore();
-    getStore.mockResolvedValue(store);
-    globalThis.__use_firebase__ = true;
-    globalThis.__firebase_config = JSON.stringify(config("deployed"));
-    try {
-      const seen = observe();
-      await waitFor(() => expect(seen.current.storeRef.current).toBe(store));
-      expect(getStore).toHaveBeenCalledWith(
-        "firebase",
-        expect.objectContaining({ firebaseConfig: config("deployed") })
-      );
-    } finally {
-      delete globalThis.__use_firebase__;
-      delete globalThis.__firebase_config;
-    }
-  });
-
-  it("opens the local composite store when the choice is local", async () => {
-    await writeStoreChoice({ type: "local" });
-    const store = localStore({ firstRead: [{ id: "l1", url: "https://local.test/" }] });
-    getStore.mockResolvedValue(store);
-
-    const seen = observe();
-
-    await waitFor(() => expect(seen.current.storeRef.current).toBe(store));
-    expect(getStore).toHaveBeenCalledWith("local", expect.anything());
-    expect(seen.current.activeStore).toMatchObject({ type: "local" });
-  });
-
-  it("shows the purposeful no-store screen when the API is missing and nothing is configured (#361)", async () => {
+  afterEach(() => {
     delete globalThis.chrome;
-    const showMessage = vi.fn();
-
-    const seen = observe(showMessage);
-
-    await waitFor(() => expect(seen.current.storeUnavailable).toBe(true));
-    expect(seen.current.isLoading).toBe(false);
-    expect(seen.current.storeRef.current).toBeNull();
-    expect(seen.current.loadError).toBeNull();
-    expect(getStore).not.toHaveBeenCalled();
-    expect(showMessage).not.toHaveBeenCalled();
-  });
-});
-
-describe("a staged connection's adoption (#360 requirement 3 and 6)", () => {
-  it("commits the draft and uploads automatically into an empty cloud store", async () => {
-    await writeStoreDraft({ type: "firebase", firebaseConfig: config("new"), appId: "new" });
-    const adopted = firebaseStore({ firstRead: [] });
-    const previous = localStore({
-      firstRead: [
-        { id: "l1", title: "Local", url: "https://local.test/" },
-        { id: "l2", title: "Local 2", url: "https://local2.test/" },
-      ],
-    });
-    getStore.mockImplementation(async (type) => (type === "firebase" ? adopted : previous));
-
-    const seen = observe();
-
-    await waitFor(() => expect(seen.current.storeRef.current).toBe(adopted));
-    // The connection test read the adopted store first; the merge read the
-    // store being left; the upload is one bulk write, with no undo entry —
-    // it is a migration, not a user edit.
-    await waitFor(() => expect(adopted.bulkAdd).toHaveBeenCalled());
-    expect(adopted.bulkAdd.mock.calls[0][0]).toHaveLength(2);
-    await waitFor(() => expect(seen.current.bookmarks.length).toBeGreaterThan(0));
-    // Adoption: the draft is promoted to the committed choice, then cleared.
-    expect(JSON.parse(localStorage.getItem(STORE_SETTING_KEY))).toMatchObject({
-      type: "firebase",
-      appId: "new",
-    });
-    expect(localStorage.getItem(STORE_DRAFT_KEY)).toBeNull();
-    expect(seen.current.mergeAsk).toBeNull();
   });
 
-  it("stops and asks when the cloud store already holds bookmarks", async () => {
-    await writeStoreDraft({ type: "firebase", firebaseConfig: config("new"), appId: "new" });
-    const adopted = firebaseStore({ firstRead: [{ id: "c1", url: "https://cloud.test/" }] });
-    const previous = localStore({ firstRead: [{ id: "l1", url: "https://local.test/" }] });
-    getStore.mockImplementation(async (type) => (type === "firebase" ? adopted : previous));
+  it("opens local Chrome bookmarks alone when no Firebase config is stored", async () => {
+    const local = statefulStore([
+      {
+        id: "1",
+        uuid: "11111111-1111-4111-8111-111111111111",
+        title: "Local",
+        url: "https://a.test/",
+      },
+    ]);
+    getStore.mockResolvedValue(local);
 
-    const seen = observe();
+    const { seen } = observe(vi.fn());
+    await waitFor(() => expect(seen.current.isLoading).toBe(false));
 
-    await waitFor(() =>
-      expect(seen.current.mergeAsk).toMatchObject({ cloudCount: 1, previousCount: 1 })
+    expect(getStore).toHaveBeenCalledTimes(1);
+    expect(getStore).toHaveBeenCalledWith(
+      "local",
+      expect.objectContaining({ onError: expect.any(Function) })
     );
-    // Nothing is written until the user answers; the choice IS committed,
-    // because sign-in and the first read have both succeeded.
-    expect(JSON.parse(localStorage.getItem(STORE_SETTING_KEY))).toMatchObject({ appId: "new" });
-    expect(localStorage.getItem(STORE_DRAFT_KEY)).toBeNull();
-    expect(adopted.bulkAdd).not.toHaveBeenCalled();
-
-    await act(async () => {
-      await seen.current.uploadPrevious();
+    expect(seen.current.activeStore).toEqual({ type: "local" });
+    expect(seen.current.cloudSync).toMatchObject({
+      configured: false,
+      enabled: false,
+      status: "off",
     });
-    expect(adopted.bulkAdd).toHaveBeenCalledWith([{ id: "l1", url: "https://local.test/" }]);
-    expect(seen.current.mergeAsk).toBeNull();
+    expect(seen.current.bookmarks).toHaveLength(1);
   });
 
-  it("leaves the cloud collection untouched when the user says so", async () => {
-    await writeStoreDraft({ type: "firebase", firebaseConfig: config("new"), appId: "new" });
-    const adopted = firebaseStore({ firstRead: [{ id: "c1", url: "https://cloud.test/" }] });
-    const previous = localStore({ firstRead: [{ id: "l1", url: "https://local.test/" }] });
-    getStore.mockImplementation(async (type) => (type === "firebase" ? adopted : previous));
+  it("never loads Firebase when sync is paused or disabled for callers like QuickAdd", async () => {
+    localStorage.setItem(
+      "bm_store",
+      JSON.stringify({ type: "firebase", firebaseConfig: cfg("proj"), appId: "proj" })
+    );
+    localStorage.setItem("bm_sync_enabled", "false");
+    const local = statefulStore([]);
+    getStore.mockResolvedValue(local);
 
-    const seen = observe();
-    await waitFor(() => expect(seen.current.mergeAsk).not.toBeNull());
+    const { seen } = observe(vi.fn());
+    await waitFor(() => expect(seen.current.isLoading).toBe(false));
 
-    await act(async () => {
-      await act(async () => {
-        seen.current.leaveCloudUntouched();
-      });
+    expect(getStore).toHaveBeenCalledTimes(1);
+    expect(seen.current.cloudSync).toMatchObject({
+      configured: true,
+      enabled: false,
+      status: "paused",
+      projectId: "proj",
     });
-    expect(seen.current.mergeAsk).toBeNull();
-    expect(adopted.bulkAdd).not.toHaveBeenCalled();
+
+    getStore.mockClear();
+    const popupObserved = observe(vi.fn(), { enableSync: false });
+    await waitFor(() => expect(popupObserved.seen.current.isLoading).toBe(false));
+    expect(getStore).toHaveBeenCalledTimes(1);
+    expect(getStore).toHaveBeenCalledWith("local", expect.any(Object));
   });
 
-  it("falls back to the previous store when the link is refused, naming the cause", async () => {
-    await writeStoreDraft({ type: "firebase", firebaseConfig: config("new"), appId: "new" });
-    const refused = firebaseStore({
-      initError: Object.assign(new Error("auth/invalid-action-code"), {
-        code: "store/sign-in-link-refused",
-      }),
-    });
-    const local = localStore({ firstRead: [{ id: "l1", url: "https://local.test/" }] });
-    getStore.mockImplementation(async (type) => (type === "firebase" ? refused : local));
+  it("shows ChromeExtensionRequired fallback when chrome.bookmarks is absent", async () => {
+    delete globalThis.chrome;
+    const { seen } = observe(vi.fn());
+    await waitFor(() => expect(seen.current.isLoading).toBe(false));
+
+    expect(seen.current.storeUnavailable).toBe(true);
+    expect(getStore).not.toHaveBeenCalled();
+  });
+
+  it("promotes a staged wizard config, adopts legacy cloud docs, and syncs live", async () => {
+    localStorage.setItem(
+      "bm_store_draft",
+      JSON.stringify({ type: "firebase", firebaseConfig: cfg("staged"), appId: "staged" })
+    );
+    const localUuid = "11111111-1111-4111-8111-111111111111";
+    const local = statefulStore([
+      {
+        id: "1",
+        uuid: localUuid,
+        title: "Chrome Only",
+        url: "https://chrome.test/",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    const cloud = statefulStore([
+      {
+        id: "legacy-doc-1",
+        title: "Legacy Cloud",
+        url: "https://legacy.test/",
+        updatedAt: "2026-01-02T00:00:00Z",
+      },
+    ]);
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
     const showMessage = vi.fn();
 
-    const seen = observe(showMessage);
+    const { seen } = observe(showMessage);
+    await waitFor(() => expect(seen.current.cloudSync.status).toBe("synced"));
 
-    await waitFor(() => expect(seen.current.storeRef.current).toBe(local));
+    expect(JSON.parse(localStorage.getItem("bm_store"))).toMatchObject({
+      type: "firebase",
+      appId: "staged",
+    });
+    expect(localStorage.getItem("bm_store_draft")).toBeNull();
+    expect(localStorage.getItem("bm_sync_enabled")).toBe("true");
+    expect(showMessage).toHaveBeenCalledWith(expect.stringContaining("1"), "info");
+    expect(local.create).toHaveBeenCalledWith(
+      expect.objectContaining({ url: "https://legacy.test/", title: "Legacy Cloud" })
+    );
+    expect(cloud.putMany).toHaveBeenCalled();
+    expect(cloud.removeMany).toHaveBeenCalledWith(["legacy-doc-1"]);
+  });
+
+  it("auto-upgrades pre-#409 Firebase choice when bm_sync_enabled is unset", async () => {
+    localStorage.setItem(
+      "bm_store",
+      JSON.stringify({ type: "firebase", firebaseConfig: cfg("legacy-proj"), appId: "legacy-proj" })
+    );
+    const local = statefulStore([]);
+    const cloud = statefulStore([]);
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
+
+    const { seen } = observe(vi.fn());
+    await waitFor(() => expect(seen.current.cloudSync.status).toBe("synced"));
+
+    expect(localStorage.getItem("bm_sync_enabled")).toBe("true");
+    expect(seen.current.activeStore).toEqual({ type: "local" });
+    expect(seen.current.cloudSync).toMatchObject({
+      configured: true,
+      enabled: true,
+      status: "synced",
+      projectId: "legacy-proj",
+    });
+  });
+
+  it("clears staged draft and keeps local Chrome bookmarks when staged link is refused", async () => {
+    localStorage.setItem(
+      "bm_store_draft",
+      JSON.stringify({ type: "firebase", firebaseConfig: cfg("bad"), appId: "bad" })
+    );
+    const local = statefulStore([
+      {
+        id: "1",
+        uuid: "11111111-1111-4111-8111-111111111111",
+        title: "Safe Local",
+        url: "https://safe.test/",
+      },
+    ]);
+    const cloud = statefulStore([], {
+      init: vi
+        .fn()
+        .mockRejectedValue(
+          Object.assign(new Error("Expired link"), { code: "store/sign-in-link-refused" })
+        ),
+    });
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
+    const showMessage = vi.fn();
+
+    const { seen } = observe(showMessage);
+    await waitFor(() =>
+      expect(showMessage).toHaveBeenCalledWith(
+        expect.stringContaining("store/sign-in-link-refused"),
+        "error"
+      )
+    );
+
+    expect(localStorage.getItem("bm_store_draft")).toBeNull();
+    expect(seen.current.activeStore).toEqual({ type: "local" });
+    expect(seen.current.bookmarks).toHaveLength(1);
+    expect(seen.current.cloudSync).toMatchObject({ configured: false, status: "off" });
+  });
+
+  it("pauses, resumes, and disconnects without deleting local or cloud bookmarks", async () => {
+    localStorage.setItem(
+      "bm_store",
+      JSON.stringify({ type: "firebase", firebaseConfig: cfg("proj"), appId: "proj" })
+    );
+    localStorage.setItem("bm_sync_enabled", "true");
+    const local = statefulStore([
+      {
+        id: "1",
+        uuid: "11111111-1111-4111-8111-111111111111",
+        title: "Local",
+        url: "https://a.test/",
+      },
+    ]);
+    const cloud = statefulStore([]);
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
+
+    const { seen } = observe(vi.fn());
+    await waitFor(() => expect(seen.current.cloudSync.status).toBe("synced"));
+
+    await act(async () => {
+      await seen.current.disableCloudSync();
+    });
+    expect(localStorage.getItem("bm_sync_enabled")).toBe("false");
+    expect(cloud.teardown).toHaveBeenCalled();
+    expect(cloud.remove).not.toHaveBeenCalled();
+    expect(cloud.removeMany).not.toHaveBeenCalled();
+    expect(seen.current.bookmarks).toHaveLength(1);
+    expect(seen.current.cloudSync).toMatchObject({
+      configured: true,
+      enabled: false,
+      status: "paused",
+    });
+
+    await act(async () => {
+      await seen.current.enableCloudSync();
+    });
+    await waitFor(() => expect(seen.current.cloudSync.status).toBe("synced"));
+    expect(localStorage.getItem("bm_sync_enabled")).toBe("true");
+
+    await act(async () => {
+      await seen.current.disconnect();
+    });
+    expect(localStorage.getItem("bm_store")).toBeNull();
+    expect(localStorage.getItem("bm_store_draft")).toBeNull();
+    expect(localStorage.getItem("bm_sync_enabled")).toBe("false");
+    expect(cloud.remove).not.toHaveBeenCalled();
+    expect(cloud.removeMany).not.toHaveBeenCalled();
+    expect(seen.current.bookmarks).toHaveLength(1);
+    expect(seen.current.cloudSync).toMatchObject({
+      configured: false,
+      enabled: false,
+      status: "off",
+    });
+  });
+
+  it("ignores stale overlay resolution after reopen()", async () => {
+    localStorage.setItem(
+      "bm_store",
+      JSON.stringify({ type: "firebase", firebaseConfig: cfg("proj"), appId: "proj" })
+    );
+    localStorage.setItem("bm_sync_enabled", "true");
+    const local1 = statefulStore([]);
+    const local2 = statefulStore([
+      {
+        id: "2",
+        uuid: "22222222-2222-4222-8222-222222222222",
+        title: "Fresh",
+        url: "https://fresh.test/",
+      },
+    ]);
+    const cloud = statefulStore([]);
+    let localCalls = 0;
+    getStore.mockImplementation(async (type) => {
+      if (type === "firebase") return cloud;
+      localCalls += 1;
+      return localCalls === 1 ? local1 : local2;
+    });
+
+    const { seen } = observe(vi.fn());
+    await waitFor(() => expect(seen.current.isLoading).toBe(false));
+
+    localStorage.removeItem("bm_store");
+    await act(async () => {
+      seen.current.reopen(vi.fn());
+    });
+    await waitFor(() => expect(seen.current.bookmarks).toHaveLength(1));
+
+    expect(local1.teardown).toHaveBeenCalled();
+    expect(seen.current.cloudSync).toMatchObject({ configured: false, status: "off" });
+  });
+
+  it("keeps live sync running and reports an error when persisting pause fails", async () => {
+    localStorage.setItem(
+      "bm_store",
+      JSON.stringify({ type: "firebase", firebaseConfig: cfg("proj"), appId: "proj" })
+    );
+    localStorage.setItem("bm_sync_enabled", "true");
+    const local = statefulStore([]);
+    const cloud = statefulStore([]);
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
+    const showMessage = vi.fn();
+
+    const { seen } = observe(showMessage);
+    await waitFor(() => expect(seen.current.cloudSync.status).toBe("synced"));
+
+    const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    let ok;
+    try {
+      await act(async () => {
+        ok = await seen.current.disableCloudSync();
+      });
+    } finally {
+      setSpy.mockRestore();
+    }
+
+    expect(ok).toBe(false);
+    expect(cloud.teardown).not.toHaveBeenCalled();
+    expect(seen.current.cloudSync).toMatchObject({
+      configured: true,
+      enabled: true,
+      status: "synced",
+    });
     expect(showMessage).toHaveBeenCalledWith(
-      expect.stringContaining("previous store stayed active"),
+      expect.stringContaining("Could not save your Cloud Sync setting"),
       "error"
     );
-    // The draft dies; the fallback ran without a load error — the previous
-    // store is active, which is the requirement's whole point.
-    expect(localStorage.getItem(STORE_DRAFT_KEY)).toBeNull();
-    expect(seen.current.loadError).toBeNull();
-    expect(seen.current.signIn).toBeNull();
-  });
-
-  it("keeps the draft and asks for sign-in when the link has not landed yet", async () => {
-    await writeStoreDraft({ type: "firebase", firebaseConfig: config("new"), appId: "new" });
-    const attempt = firebaseStore({
-      initError: Object.assign(new Error("No Firebase session"), {
-        code: "store/sign-in-required",
-      }),
-    });
-    getStore.mockResolvedValue(attempt);
-
-    const seen = observe();
-
-    await waitFor(() => expect(seen.current.signIn).toMatchObject({ status: "required" }));
-    // The link may still be in the inbox: the draft and the attempt both stay.
-    expect(JSON.parse(localStorage.getItem(STORE_DRAFT_KEY))).toMatchObject({ appId: "new" });
-    expect(seen.current.storeRef.current).toBeNull();
-    expect(seen.current.loadError).toBeNull();
-  });
-});
-
-describe("switching and disconnecting (#360)", () => {
-  it("reopens against the freshly committed choice, releasing the old store", async () => {
-    await writeStoreChoice({ type: "firebase", firebaseConfig: config("old"), appId: "old" });
-    const old = firebaseStore({ firstRead: [{ id: "c1", url: "https://old.test/" }] });
-    const next = firebaseStore({ firstRead: [{ id: "c2", url: "https://new.test/" }] });
-    getStore.mockImplementation(async (_type, { firebaseConfig }) =>
-      firebaseConfig?.projectId === "old" ? old : next
-    );
-
-    const seen = observe();
-    await waitFor(() => expect(seen.current.storeRef.current).toBe(old));
-
-    // The switch: a new choice is committed first, then the hook reopens —
-    // reopening against an unchanged choice would just re-open the old store.
-    await act(async () => {
-      await writeStoreChoice({ type: "firebase", firebaseConfig: config("new"), appId: "new" });
-      await seen.current.reopen(() => {});
-    });
-
-    await waitFor(() => expect(seen.current.storeRef.current).toBe(next));
-    expect(old.teardown).toHaveBeenCalled();
-    expect(seen.current.bookmarks).toEqual([{ id: "c2", url: "https://new.test/" }]);
-  });
-
-  it("disconnect returns to the local store and never deletes from the cloud", async () => {
-    await writeStoreChoice({ type: "firebase", firebaseConfig: config("proj"), appId: "proj" });
-    const cloud = firebaseStore({ firstRead: [{ id: "c1", url: "https://cloud.test/" }] });
-    const local = localStore({ firstRead: [{ id: "l1", url: "https://local.test/" }] });
-    getStore.mockImplementation(async (type) => (type === "firebase" ? cloud : local));
-
-    const seen = observe();
-    await waitFor(() => expect(seen.current.storeRef.current).toBe(cloud));
-
-    await act(async () => {
-      await seen.current.disconnect(() => {});
-    });
-
-    await waitFor(() => expect(seen.current.storeRef.current).toBe(local));
-    expect(cloud.teardown).toHaveBeenCalled();
-    expect(localStorage.getItem(STORE_SETTING_KEY)).toBeNull();
-    // Only the choice was cleared; the cloud store's own contents are untouched.
-    expect(cloud.bulkAdd).not.toHaveBeenCalled();
   });
 });

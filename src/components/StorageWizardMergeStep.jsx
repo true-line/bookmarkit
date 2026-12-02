@@ -1,25 +1,27 @@
-// #360: the wizard's step 3 — merge & sync. Two arrivals:
-//
-// - mergeAsk: the adopted cloud store already held bookmarks, so the flow
-//   stopped to ask — upload the collection being left anyway, or leave the
-//   cloud collection untouched. Nothing has been written either way.
-// - a connected store: the sync is live; step 3 is the status card with
-//   Disconnect, which returns to This device without deleting anything from
-//   the store being left.
+// #360 / #409 phase 3: the wizard's step 3 — live Cloud Sync status, pause/resume,
+// and Disconnect (returning to local-only Chrome bookmarks without deleting data).
 
 import React from "react";
 import { Button } from "../design-system/index.js";
 import { useMessages } from "../i18n/index.js";
 
+function describeSyncState(cloudSync, activeStore) {
+  const cloud = cloudSync?.projectId || activeStore?.projectId || "";
+  const configured = Boolean(cloudSync?.configured);
+  const isPaused = configured && (!cloudSync.enabled || cloudSync.status === "paused");
+  const canControl = configured || activeStore?.type === "firebase";
+  return { cloud, configured, isPaused, canControl };
+}
+
 const StorageWizardMergeStep = ({
-  mergeAsk, // { cloudCount, previousCount } | null
-  activeStore, // { type, projectId } | null
-  onUploadAnyway,
-  onLeaveUntouched,
+  cloudSync = null,
+  activeStore = null,
+  onEnableSync,
+  onDisableSync,
   onDisconnect,
 }) => {
   const t = useMessages();
-  const cloudProject = activeStore?.projectId ?? "";
+  const { cloud, configured, isPaused, canControl } = describeSyncState(cloudSync, activeStore);
 
   return (
     <div className="flex flex-col gap-4 text-left">
@@ -36,31 +38,29 @@ const StorageWizardMergeStep = ({
           </svg>
         </span>
         <p className="ui-type-body-md m-0" style={{ color: "var(--ui-on-surface)" }}>
-          {mergeAsk
-            ? t("wizard.mergeAskBody", { cloud: cloudProject, count: mergeAsk.cloudCount })
-            : t("wizard.mergeLiveBody", { cloud: cloudProject })}
+          {isPaused ? t("wizard.mergePausedBody", { cloud }) : t("wizard.mergeLiveBody", { cloud })}
         </p>
       </div>
 
-      {mergeAsk ? (
-        <div className="flex flex-col gap-2">
-          <Button intent="primary" onClick={onUploadAnyway}>
-            {t("wizard.mergeUpload", { count: mergeAsk.previousCount })}
-          </Button>
-          <Button intent="secondary" onClick={onLeaveUntouched}>
-            {t("wizard.mergeLeave")}
+      <p className="ui-type-body-sm m-0" style={{ color: "var(--ui-on-surface-variant)" }}>
+        {t("wizard.mergeSyncedNote")}
+      </p>
+
+      {canControl && (
+        <div className="flex flex-wrap gap-2">
+          {configured && (
+            <Button
+              type="button"
+              intent="primary"
+              onClick={isPaused ? onEnableSync : onDisableSync}
+            >
+              {isPaused ? t("wizard.enableSync") : t("wizard.disableSync")}
+            </Button>
+          )}
+          <Button type="button" intent="secondary" onClick={onDisconnect}>
+            {t("wizard.disconnect")}
           </Button>
         </div>
-      ) : (
-        <p className="ui-type-body-sm m-0" style={{ color: "var(--ui-on-surface-variant)" }}>
-          {t("wizard.mergeSyncedNote")}
-        </p>
-      )}
-
-      {activeStore?.type === "firebase" && (
-        <Button type="button" intent="secondary" onClick={onDisconnect}>
-          {t("wizard.disconnect")}
-        </Button>
       )}
       <p className="ui-type-body-sm m-0" style={{ color: "var(--ui-on-surface-variant)" }}>
         {t("wizard.disconnectNote")}

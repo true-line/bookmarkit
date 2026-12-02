@@ -12,9 +12,11 @@ const store = {
   update: vi.fn().mockResolvedValue(undefined),
 };
 
+import { getStore } from "../stores/index.js";
+
 vi.mock("../stores/index.js", () => ({
   STORE_TYPES: { CHROME: "chrome", FIREBASE: "firebase", LOCAL: "local" },
-  getStore: () => Promise.resolve(store),
+  getStore: vi.fn(() => Promise.resolve(store)),
 }));
 
 const EXISTING = {
@@ -136,6 +138,7 @@ describe("QuickAdd popup (#51)", () => {
       pushSubscriber = cb;
       return () => {};
     });
+    getStore.mockClear();
     mockChrome({ title: "Example Page", url: "https://example.com/page" });
     render(<QuickAdd />);
     await waitFor(() => expect(screen.getByLabelText("Title")).toHaveValue("Example Page"));
@@ -153,6 +156,7 @@ describe("QuickAdd popup (#51)", () => {
 
   it("surfaces a save failure instead of reporting success", async () => {
     store.create.mockRejectedValueOnce(new Error("quota"));
+    getStore.mockClear();
     mockChrome({ title: "Example Page", url: "https://example.com/page" });
     render(<QuickAdd />);
     await waitFor(() => expect(screen.getByLabelText("Title")).toHaveValue("Example Page"));
@@ -163,6 +167,7 @@ describe("QuickAdd popup (#51)", () => {
   });
 
   it("opens the full app in a tab", async () => {
+    getStore.mockClear();
     mockChrome({ title: "Example Page", url: "https://example.com/page" });
     render(<QuickAdd />);
     await waitFor(() => expect(screen.getByLabelText("Title")).toHaveValue("Example Page"));
@@ -171,22 +176,26 @@ describe("QuickAdd popup (#51)", () => {
     expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://abc/index.html" });
   });
 
-  // #369: the popup cannot host the sign-in round trip — the emailed link has
-  // to land back in the full app — so it points there instead of a form.
-  it("says to sign in from the full app when the store waits for sign-in", async () => {
-    // One rejection: mockClear leaves implementations standing, so a lasting
-    // one would bleed into the suites after this one.
-    store.init.mockRejectedValueOnce(
-      Object.assign(new Error("No Firebase session"), { code: "store/sign-in-required" })
+  // #409 phase 3: the popup writes straight to Chrome's local bookmarks
+  // without starting the Firebase sync overlay, so a pending cloud sign-in
+  // never blocks quick-adding a page.
+  it("saves locally without initializing cloud sync even when Firebase is configured", async () => {
+    localStorage.setItem(
+      "bm_store",
+      JSON.stringify({
+        type: "firebase",
+        firebaseConfig: { apiKey: "k", projectId: "proj" },
+        appId: "proj",
+      })
     );
+    getStore.mockClear();
     mockChrome({ title: "Example Page", url: "https://example.com/page" });
     render(<QuickAdd />);
+    await waitFor(() => expect(screen.getByLabelText("Title")).toHaveValue("Example Page"));
 
-    await waitFor(() =>
-      expect(screen.getByText(/signed out of its cloud bookmarks/u)).toBeInTheDocument()
-    );
-    expect(screen.queryByRole("button", { name: "Save Bookmark" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open BookmarkIt" })).toBeInTheDocument();
+    expect(getStore).toHaveBeenCalledTimes(1);
+    expect(getStore).toHaveBeenCalledWith("local", expect.any(Object));
+    expect(screen.getByRole("button", { name: "Save Bookmark" })).toBeInTheDocument();
   });
 });
 
@@ -195,6 +204,7 @@ describe("QuickAdd popup (#51)", () => {
 // LTR reading, and the footer's secondary/primary pairing.
 describe("QuickAdd popup on the unified design system (#245)", () => {
   it("renders the mockup's field and button recipes", async () => {
+    getStore.mockClear();
     mockChrome({ title: "Example Page", url: "https://example.com/page" });
     render(<QuickAdd />);
     await waitFor(() => expect(screen.getByLabelText("Title")).toHaveValue("Example Page"));

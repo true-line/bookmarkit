@@ -1,20 +1,12 @@
-// #361: the web build's dead end, made purposeful. Without the extension APIs
-// the default local store cannot exist, and without a configured cloud store
-// nothing else can either — the old screen showed a raw TypeError under a
-// Retry that could not succeed. This screen offers the two ways to get a
-// working store instead: install the extension, or connect a cloud store from
-// here (the wizard runs in the browser just as well). No retry affordance —
-// the hook routes real read failures, which can recover, to the load-error
-// screen instead.
+// #361 / #409: Shown when Chrome's bookmarks API is unavailable outside the extension.
 
 import React from "react";
-import { Button } from "../design-system/index.js";
 import { useMessages } from "../i18n/index.js";
 
 const WEB_STORE_URL =
   "https://chromewebstore.google.com/detail/bookmarkit/knacijnmeiidmjbngimdghphdkkcjele";
 
-const StoreFallbackScreen = ({ onConnectCloud }) => {
+const StoreFallbackScreen = () => {
   const t = useMessages();
   return (
     <div
@@ -43,11 +35,8 @@ const StoreFallbackScreen = ({ onConnectCloud }) => {
           </p>
         </div>
         <div className="flex flex-col gap-2">
-          <Button intent="primary" onClick={onConnectCloud}>
-            {t("storeFallback.connectCloud")}
-          </Button>
           <a
-            className="ui-button ui-button--secondary"
+            className="ui-button ui-button--primary"
             href={WEB_STORE_URL}
             target="_blank"
             rel="noreferrer"

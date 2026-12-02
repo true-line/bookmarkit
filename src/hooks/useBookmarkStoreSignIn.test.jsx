@@ -1,192 +1,246 @@
-import React, { useEffect } from "react";
+import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, waitFor, act } from "@testing-library/react";
-import { useBookmarkStore } from "./useBookmarkStore.js";
-import { saveSignInEmail, savedSignInEmail, clearSignInEmail } from "../stores/signIn.js";
 
-const getStore = vi.fn();
 vi.mock("../stores/index.js", () => ({
-  getStore: (...args) => getStore(...args),
-  STORE_TYPES: { LOCAL: "local", FIREBASE: "firebase" },
+  STORE_TYPES: { LOCAL: "local", FIREBASE: "firebase", CHROME: "chrome" },
+  getStore: vi.fn(),
 }));
 
-// The store instance the sign-in states sit behind: init() has run, the
-// subscription is live, and only a session is missing.
-const signalStore = ({ initError } = {}) => {
-  const store = {
-    init: vi.fn().mockRejectedValue(initError),
+import { getStore } from "../stores/index.js";
+import { SIGN_IN_LINK_REFUSED, SIGN_IN_REQUIRED, saveSignInEmail } from "../stores/signIn.js";
+import { useBookmarkStore } from "./useBookmarkStore.js";
+
+const firebaseMeta = {
+  type: "firebase",
+  firebaseConfig: { apiKey: "k", authDomain: "proj.example", projectId: "proj" },
+  appId: "proj",
+};
+
+function makeLocalStore(
+  initial = [
+    {
+      id: "1",
+      uuid: "11111111-1111-4111-8111-111111111111",
+      title: "Local",
+      url: "https://a.test/",
+    },
+  ]
+) {
+  return {
+    init: vi.fn().mockResolvedValue(undefined),
+    list: vi.fn().mockResolvedValue(initial),
+    subscribe: vi.fn(() => vi.fn()),
+    create: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+    bulkAdd: vi.fn(),
+    bulkReplace: vi.fn(),
+    reorderBookmarks: vi.fn(),
+    teardown: vi.fn(),
+  };
+}
+
+function makeCloudStore(overrides = {}) {
+  return {
+    init: vi.fn().mockResolvedValue(undefined),
     list: vi.fn().mockResolvedValue([]),
-    // Captured so a test can announce the collection a session's first read
-    // produces — the hook's re-open (#369).
-    subscribe: vi.fn((cb) => {
-      store.push = cb;
-      return () => {};
-    }),
+    subscribe: vi.fn(() => vi.fn()),
+    putMany: vi.fn().mockResolvedValue(undefined),
+    removeMany: vi.fn().mockResolvedValue(undefined),
     sendSignInLink: vi.fn().mockResolvedValue(undefined),
     signOut: vi.fn().mockResolvedValue(undefined),
     teardown: vi.fn(),
+    ...overrides,
   };
-  return store;
-};
+}
 
-const openStore = (overrides = {}) => ({
-  init: vi.fn().mockResolvedValue(undefined),
-  list: vi.fn().mockResolvedValue([]),
-  subscribe: vi.fn(() => {}),
-  signOut: vi.fn().mockResolvedValue(undefined),
-  teardown: vi.fn(),
-  ...overrides,
-});
-
-const requiredError = () =>
-  Object.assign(new Error("No Firebase session"), { code: "store/sign-in-required" });
-const refusedError = () =>
-  Object.assign(new Error("auth/invalid-action-code"), { code: "store/sign-in-link-refused" });
-
-// init() is a mount effect, so the hook is driven through a component.
-const observe = (showMessage = () => {}) => {
+function mountHook(showMessage) {
   const seen = { current: null };
-  const Probe = () => {
-    const store = useBookmarkStore();
-    seen.current = store;
-    useEffect(() => store.init(showMessage), []);
+  const Harness = () => {
+    const hook = useBookmarkStore();
+    seen.current = hook;
+    React.useEffect(() => hook.init(showMessage), []);
     return null;
   };
-  render(<Probe />);
-  return seen;
-};
+  return { ...render(<Harness />), seen };
+}
 
-beforeEach(() => {
-  getStore.mockReset();
-  localStorage.clear();
-  // #361: the hook refuses to open the local store without the bookmarks API,
-  // so these tests stand in the extension environment it targets.
-  globalThis.chrome = { bookmarks: {} };
-});
-
-afterEach(() => {
-  clearSignInEmail();
-  delete globalThis.chrome;
-});
-
-describe("useBookmarkStore's sign-in states (#369)", () => {
-  it("answers the no-session signal with the sign-in screen state, not a load error", async () => {
-    const showMessage = vi.fn();
-    const store = signalStore({ initError: requiredError() });
-    getStore.mockResolvedValue(store);
-
-    const seen = observe(showMessage);
-
-    await waitFor(() => expect(seen.current.signIn).toMatchObject({ status: "required" }));
-    expect(seen.current.loadError).toBeNull();
-    expect(seen.current.isLoading).toBe(true);
-    // Nothing is written: the store stays unpublished until a session's read.
-    expect(seen.current.storeRef.current).toBeNull();
-    expect(showMessage).not.toHaveBeenCalled();
+describe("useBookmarkStore non-blocking cloud sign-in (#369, #409)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("bm_store", JSON.stringify(firebaseMeta));
+    localStorage.setItem("bm_sync_enabled", "true");
+    getStore.mockReset();
+    globalThis.chrome = { bookmarks: {} };
   });
 
-  it("sends the link through the store it kept and names the address", async () => {
-    const store = signalStore({ initError: requiredError() });
-    getStore.mockResolvedValue(store);
+  afterEach(() => {
+    delete globalThis.chrome;
+  });
 
-    const seen = observe();
-    await waitFor(() => expect(seen.current.signIn).toMatchObject({ status: "required" }));
-
-    await act(async () => {
-      await seen.current.sendSignInLink("reader@example.test");
+  it("keeps Chrome bookmarks live when cloud sync emits SIGN_IN_REQUIRED", async () => {
+    const local = makeLocalStore();
+    const cloud = makeCloudStore({
+      init: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error("No session"), { code: SIGN_IN_REQUIRED })),
     });
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
 
-    expect(store.sendSignInLink).toHaveBeenCalledWith("reader@example.test");
-    expect(seen.current.signIn).toMatchObject({ status: "pending", email: "reader@example.test" });
-    expect(seen.current.storeRef.current).toBeNull();
-  });
+    const { seen } = mountHook(vi.fn());
+    await waitFor(() => expect(seen.current.signIn).not.toBeNull());
 
-  it("tears down the kept store when the sign-in screens unmount", async () => {
-    const store = signalStore({ initError: requiredError() });
-    getStore.mockResolvedValue(store);
-
-    const seen = { current: null };
-    const Probe = () => {
-      const s = useBookmarkStore();
-      seen.current = s;
-      useEffect(() => s.init(), []);
-      return null;
-    };
-    const view = render(<Probe />);
-    await waitFor(() => expect(seen.current.signIn).toMatchObject({ status: "required" }));
-    expect(store.teardown).not.toHaveBeenCalled();
-
-    // The kept store's auth observer deliberately outlives init(), so the
-    // unmount must reach it too — a kept observer could otherwise open a
-    // subscription for an abandoned store instance.
-    view.unmount();
-
-    expect(store.teardown).toHaveBeenCalled();
-  });
-
-  it("answers a refused link with the refusal code and the saved address", async () => {
-    saveSignInEmail("reader@example.test");
-    const store = signalStore({ initError: refusedError() });
-    getStore.mockResolvedValue(store);
-
-    const seen = observe();
-
-    await waitFor(() => expect(seen.current.signIn).toMatchObject({ status: "refused" }));
-    expect(seen.current.signIn).toMatchObject({
-      code: "store/sign-in-link-refused",
-      email: "reader@example.test",
-    });
-    expect(seen.current.loadError).toBeNull();
-    expect(savedSignInEmail()).toBe("reader@example.test");
-  });
-
-  it("re-opens when a session arrives after the signal, without a reload", async () => {
-    const store = signalStore({ initError: requiredError() });
-    getStore.mockResolvedValue(store);
-
-    const seen = observe();
-    await waitFor(() => expect(seen.current.signIn).toMatchObject({ status: "required" }));
-
-    // The link completed in another tab; the store announces the collection it
-    // read through the subscription the hook joined before init ran.
-    await store.push([{ id: "b1", url: "https://arrived.test/" }]);
-
-    await waitFor(() => expect(seen.current.signIn).toBeNull());
-    expect(seen.current.bookmarks).toEqual([{ id: "b1", url: "https://arrived.test/" }]);
-    expect(seen.current.storeRef.current).toBe(store);
     expect(seen.current.isLoading).toBe(false);
     expect(seen.current.loadError).toBeNull();
+    expect(seen.current.bookmarks).toHaveLength(1);
+    expect(seen.current.cloudSync).toMatchObject({ status: "sign-in", projectId: "proj" });
+    expect(seen.current.signIn).toEqual({
+      status: "required",
+      code: SIGN_IN_REQUIRED,
+      email: null,
+    });
   });
 
-  it("signs out back to the sign-in screen, leaving nothing of the session behind", async () => {
-    const store = openStore({
-      list: vi.fn().mockResolvedValue([{ id: "b1", url: "https://open.test/" }]),
+  it("sends the email link through the active cloud overlay and marks pending", async () => {
+    const local = makeLocalStore();
+    const cloud = makeCloudStore({
+      init: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error("No session"), { code: SIGN_IN_REQUIRED })),
     });
-    getStore.mockResolvedValue(store);
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
 
-    const seen = observe();
-    await waitFor(() => expect(seen.current.storeRef.current).toBe(store));
+    const { seen } = mountHook(vi.fn());
+    await waitFor(() => expect(seen.current.signIn?.status).toBe("required"));
+
+    await act(async () => {
+      await seen.current.sendSignInLink("user@example.test");
+    });
+
+    expect(cloud.sendSignInLink).toHaveBeenCalledWith("user@example.test");
+    expect(seen.current.signIn).toEqual({
+      status: "pending",
+      code: null,
+      email: "user@example.test",
+    });
+  });
+
+  it("tears down the waiting cloud store on unmount", async () => {
+    const local = makeLocalStore();
+    const cloud = makeCloudStore({
+      init: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error("No session"), { code: SIGN_IN_REQUIRED })),
+    });
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
+
+    const { seen, unmount } = mountHook(vi.fn());
+    await waitFor(() => expect(seen.current.signIn).not.toBeNull());
+
+    unmount();
+    expect(local.teardown).toHaveBeenCalled();
+    expect(cloud.teardown).toHaveBeenCalled();
+  });
+
+  it("reports SIGN_IN_LINK_REFUSED with the saved email while keeping local bookmarks", async () => {
+    saveSignInEmail("reader@example.test");
+    const local = makeLocalStore();
+    const cloud = makeCloudStore({
+      init: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error("Bad link"), { code: SIGN_IN_LINK_REFUSED })),
+    });
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
+
+    const { seen } = mountHook(vi.fn());
+    await waitFor(() => expect(seen.current.signIn?.status).toBe("refused"));
+
+    expect(seen.current.signIn).toEqual({
+      status: "refused",
+      code: SIGN_IN_LINK_REFUSED,
+      email: "reader@example.test",
+    });
+    expect(seen.current.bookmarks).toHaveLength(1);
+    expect(seen.current.loadError).toBeNull();
+  });
+
+  it("activates sync when a session arrives without reloading", async () => {
+    let fireAuth;
+    const local = makeLocalStore();
+    const cloud = makeCloudStore({
+      init: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error("No session"), { code: SIGN_IN_REQUIRED })),
+      subscribe: vi.fn((fn) => {
+        fireAuth = fn;
+        return vi.fn();
+      }),
+    });
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
+
+    const { seen } = mountHook(vi.fn());
+    await waitFor(() => expect(seen.current.signIn?.status).toBe("required"));
+
+    await act(async () => {
+      fireAuth?.([]);
+    });
+
+    await waitFor(() => expect(seen.current.cloudSync.status).toBe("synced"));
+    expect(seen.current.signIn).toBeNull();
+  });
+
+  it("signs out without clearing local bookmarks and keeps sendSignInLink working", async () => {
+    let attempts = 0;
+    const local = makeLocalStore();
+    const cloud1 = makeCloudStore();
+    const cloud2 = makeCloudStore({
+      init: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error("Signed out"), { code: SIGN_IN_REQUIRED })),
+    });
+    getStore.mockImplementation(async (type) => {
+      if (type === "local") return local;
+      attempts += 1;
+      return attempts === 1 ? cloud1 : cloud2;
+    });
+
+    const { seen } = mountHook(vi.fn());
+    await waitFor(() => expect(seen.current.cloudSync.status).toBe("synced"));
 
     await act(async () => {
       await seen.current.signOut();
     });
 
-    expect(store.signOut).toHaveBeenCalled();
-    expect(store.teardown).toHaveBeenCalled();
-    expect(seen.current.signIn).toMatchObject({ status: "required" });
-    expect(seen.current.bookmarks).toEqual([]);
-    expect(seen.current.storeRef.current).toBeNull();
+    await waitFor(() => expect(seen.current.signIn?.status).toBe("required"));
+    expect(cloud1.signOut).toHaveBeenCalled();
+    expect(seen.current.bookmarks).toHaveLength(1);
+    expect(seen.current.cloudSync.status).toBe("sign-in");
+
+    await act(async () => {
+      await seen.current.sendSignInLink("again@example.test");
+    });
+    expect(cloud2.sendSignInLink).toHaveBeenCalledWith("again@example.test");
   });
 
-  it("leaves the local stores without a sign-in state", async () => {
-    const store = openStore({
-      list: vi.fn().mockResolvedValue([{ id: "b1", url: "https://local.test/" }]),
+  it("keeps the active overlay when signOut rejects", async () => {
+    const local = makeLocalStore();
+    const cloud = makeCloudStore({
+      signOut: vi.fn().mockRejectedValue(new Error("Network error")),
     });
-    getStore.mockResolvedValue(store);
+    getStore.mockImplementation(async (type) => (type === "local" ? local : cloud));
 
-    const seen = observe();
+    const { seen } = mountHook(vi.fn());
+    await waitFor(() => expect(seen.current.cloudSync.status).toBe("synced"));
 
-    await waitFor(() => expect(seen.current.isLoading).toBe(false));
+    await expect(seen.current.signOut()).rejects.toThrow("Network error");
+    expect(seen.current.cloudSync.status).toBe("synced");
     expect(seen.current.signIn).toBeNull();
+    expect(cloud.teardown).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await seen.current.sendSignInLink("still@alive.test");
+    });
+    expect(cloud.sendSignInLink).toHaveBeenCalledWith("still@alive.test");
   });
 });
