@@ -272,8 +272,8 @@ describe("ImportExportContent markdown and skip-existing (#287)", () => {
     // The library is emptied ahead of a replace, so nothing is skipped as
     // already-held — but the file's own duplicate still is, and the preview
     // promises what the store will write, not every staged entry.
-    expect(screen.getByText(/bookmarks? to your collection/)).toHaveTextContent(
-      "This will add 2 bookmarks"
+    expect(screen.getByText(/will replace your collection with/i)).toHaveTextContent(
+      "This will replace your collection with 2 bookmarks."
     );
     expect(screen.queryByText(/already in your library/)).toBeNull();
     expect(screen.getByText("1 duplicate within the file will be skipped.")).toBeInTheDocument();
@@ -295,8 +295,8 @@ describe("ImportExportContent markdown and skip-existing (#287)", () => {
 
     const checkbox = screen.getByLabelText("Skip URLs already in library");
     expect(checkbox).toBeDisabled();
-    expect(screen.getByText(/bookmarks? to your collection/)).toHaveTextContent(
-      "This will add 1 bookmark"
+    expect(screen.getByText(/will replace your collection with/i)).toHaveTextContent(
+      "This will replace your collection with 1 bookmark."
     );
   });
 
@@ -480,8 +480,34 @@ describe("ImportExportContent narrow sheet (#293)", () => {
       />
     );
 
-    const confirmation = screen.getByText(/bookmarks? to your collection/);
-    expect(confirmation).toHaveTextContent("This will add 1 bookmark");
+    const confirmation = screen.getByText(/will replace your collection with/i);
+    expect(confirmation).toHaveTextContent("This will replace your collection with 1 bookmark.");
     expect(screen.getByLabelText("Replace all existing bookmarks")).toBeChecked();
+  });
+
+  it("shows zero replace count and disables confirm when zero usable bookmarks remain (#412)", () => {
+    render(
+      <ImportExportContent
+        bookmarks={[{ id: "1", title: "Existing", url: "https://example.com/" }]}
+        onClose={() => {}}
+        onImportJson={() => {}}
+        onImportHtml={() => {}}
+        showMessage={() => {}}
+        initialPendingImport={{
+          type: "json",
+          data: [],
+          entries: [],
+          count: 0,
+          fileName: "empty.json",
+          replaceAll: true,
+          skipExisting: true,
+        }}
+      />
+    );
+
+    expect(screen.getByText(/will replace your collection with/i)).toHaveTextContent(
+      "This will replace your collection with 0 bookmarks."
+    );
+    expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
   });
 });

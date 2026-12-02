@@ -54,7 +54,7 @@ const ImportConfirmCard = ({
       }
     >
       <Typography variant="body-md" as="p" style={{ margin: 0 }}>
-        {t.rich("importExport.willAdd", { count })}
+        {t.rich(replaceAll ? "importExport.willReplace" : "importExport.willAdd", { count })}
       </Typography>
       {fileName && (
         <Typography
