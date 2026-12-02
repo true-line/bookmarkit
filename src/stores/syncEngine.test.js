@@ -855,4 +855,316 @@ describe("syncEngine (#409 phase 4 — tombstones and 3-way conflict resolution)
     expect(cloud.docs.get(UUID(40)).deleted).toBeUndefined();
     engine.stop();
   });
+
+  it("batches cloud pulls via bulkAdd, emits syncing progress and synced status, and coalesces local burst notifications", async () => {
+    const bulkAddCalls = [];
+    const baseLocal = localStore();
+    const localSubs = new Set();
+    const local = {
+      ...baseLocal,
+      subscribe(cb) {
+        localSubs.add(cb);
+        const unsub = baseLocal.subscribe(cb);
+        return () => {
+          localSubs.delete(cb);
+          unsub();
+        };
+      },
+      bulkAdd: async (items) => {
+        bulkAddCalls.push(items.length);
+        const created = [];
+        for (const item of items) {
+          created.push(await baseLocal.create(item));
+        }
+        return created;
+      },
+    };
+    const cloud = cloudStore();
+    const total = 60;
+    for (let i = 1; i <= total; i += 1) {
+      cloud.docs.set(UUID(100 + i), {
+        uuid: UUID(100 + i),
+        title: `Cloud ${i}`,
+        url: `https://c${i}.example`,
+        tags: [],
+        folder: "",
+        createdAt: daysAgo(2),
+        updatedAt: daysAgo(1),
+      });
+    }
+
+    let cloudListCalls = 0;
+    const realCloudList = cloud.list.bind(cloud);
+    cloud.list = async () => {
+      cloudListCalls += 1;
+      return realCloudList();
+    };
+
+    const states = [];
+    const engine = createSyncEngine({
+      local,
+      cloud,
+      tombstones: baseLocal.tombstones,
+      onState: (state) => states.push(state),
+    });
+
+    const startPromise = engine.start();
+    // Simulate a burst of local notifications arriving concurrently with startup.
+    localSubs.forEach((cb) => cb(baseLocal.items));
+    localSubs.forEach((cb) => cb(baseLocal.items));
+    localSubs.forEach((cb) => cb(baseLocal.items));
+    await startPromise;
+    await settle();
+
+    expect(bulkAddCalls).toEqual([25, 25, 10]);
+    expect(baseLocal.items).toHaveLength(total);
+    expect(states).toContainEqual({
+      status: "syncing",
+      progress: { phase: "pulling", done: 25, total },
+    });
+    expect(states).toContainEqual({
+      status: "syncing",
+      progress: { phase: "pulling", done: 50, total },
+    });
+    expect(states).toContainEqual({
+      status: "syncing",
+      progress: { phase: "pulling", done: total, total },
+    });
+    expect(states[states.length - 1]).toEqual({ status: "synced" });
+    // Initial start + at most one coalesced pass for the burst local notifications.
+    expect(cloudListCalls).toBeLessThanOrEqual(2);
+    engine.stop();
+  });
+
+  it("does not emit synced after stop() during startup and clears transient errors on next sync", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    let releaseList;
+    const realList = cloud.list.bind(cloud);
+    cloud.list = () =>
+      new Promise((resolve) => {
+        releaseList = () => resolve(realList());
+      });
+
+    const states = [];
+    const engine = createSyncEngine({
+      local,
+      cloud,
+      tombstones: local.tombstones,
+      onState: (state) => states.push(state),
+    });
+
+    const startPromise = engine.start();
+    await settle();
+    engine.stop();
+    releaseList();
+    await startPromise;
+
+    expect(states[states.length - 1]).toEqual({ status: "stopped" });
+
+    // Verify recovery from a cloud error back to synced on a subsequent reconcile.
+    let failCloud = false;
+    const baseErrCloud = cloudStore();
+    const cloudSubs = new Set();
+    const errCloud = {
+      ...baseErrCloud,
+      subscribe(cb) {
+        cloudSubs.add(cb);
+        const unsub = baseErrCloud.subscribe(cb);
+        return () => {
+          cloudSubs.delete(cb);
+          unsub();
+        };
+      },
+      async list() {
+        if (failCloud) throw new Error("temporary failure");
+        return baseErrCloud.list();
+      },
+    };
+    const errStates = [];
+    const engine2 = createSyncEngine({
+      local,
+      cloud: errCloud,
+      tombstones: local.tombstones,
+      onState: (state) => errStates.push(state),
+    });
+    await engine2.start();
+    // Trigger an error via live cloud event.
+    failCloud = true;
+    cloudSubs.forEach((cb) => cb([]));
+    await settle();
+    expect(errStates.some((s) => s.status === "error")).toBe(true);
+    failCloud = false;
+    cloudSubs.forEach((cb) => cb([]));
+    await settle();
+    expect(errStates[errStates.length - 1]).toEqual({ status: "synced" });
+    engine2.stop();
+  });
+
+  it("continues draining queued local sources when an earlier cloud pass throws", async () => {
+    const baseLocal = localStore();
+    const localSubs = new Set();
+    const local = {
+      ...baseLocal,
+      subscribe(cb) {
+        localSubs.add(cb);
+        const unsub = baseLocal.subscribe(cb);
+        return () => {
+          localSubs.delete(cb);
+          unsub();
+        };
+      },
+    };
+    const baseCloud = cloudStore();
+    const cloudSubs = new Set();
+    let failNextCloudList = false;
+    let releaseCloudList = null;
+    const cloud = {
+      ...baseCloud,
+      subscribe(cb) {
+        cloudSubs.add(cb);
+        const unsub = baseCloud.subscribe(cb);
+        return () => {
+          cloudSubs.delete(cb);
+          unsub();
+        };
+      },
+      async list() {
+        if (failNextCloudList) {
+          failNextCloudList = false;
+          await new Promise((resolve) => {
+            releaseCloudList = resolve;
+          });
+          throw new Error("cloud list failed");
+        }
+        return baseCloud.list();
+      },
+    };
+
+    const states = [];
+    const engine = createSyncEngine({
+      local,
+      cloud,
+      tombstones: baseLocal.tombstones,
+      onState: (state) => states.push(state),
+    });
+    await engine.start();
+
+    failNextCloudList = true;
+    cloudSubs.forEach((cb) => cb([]));
+    await settle();
+    await baseLocal.create(bm(210, { title: "Local Queued" }));
+    localSubs.forEach((cb) => cb(baseLocal.items));
+    releaseCloudList();
+    await settle();
+
+    expect(states.some((s) => s.status === "error")).toBe(true);
+    expect(baseCloud.docs.get(UUID(210))).toMatchObject({ title: "Local Queued" });
+    expect(states[states.length - 1]).toEqual({ status: "synced" });
+    engine.stop();
+  });
+
+  it("suppresses pushing progress on small edits and chunks bulk pushes with advancing progress", async () => {
+    const local = localStore();
+    const putSizes = [];
+    const baseCloud = cloudStore();
+    const cloud = {
+      ...baseCloud,
+      async putMany(items) {
+        putSizes.push(items.length);
+        return baseCloud.putMany(items);
+      },
+    };
+
+    const states = [];
+    const engine = createSyncEngine({
+      local,
+      cloud,
+      tombstones: local.tombstones,
+      onState: (state) => states.push(state),
+    });
+    await engine.start();
+
+    // Small edit (1 item) should push quietly without flashing a pushing bar.
+    await local.create(bm(220, { title: "Quiet Edit" }));
+    await settle();
+    expect(states.some((s) => s.progress?.phase === "pushing")).toBe(false);
+
+    // Restart on a bulk local set (> 25 items) to exercise chunked push progress.
+    engine.stop();
+    const bulkLocal = localStore();
+    const bulkCloudBase = cloudStore();
+    const bulkPutSizes = [];
+    const bulkCloud = {
+      ...bulkCloudBase,
+      async putMany(items) {
+        bulkPutSizes.push(items.length);
+        return bulkCloudBase.putMany(items);
+      },
+    };
+    const bulkTotal = 35;
+    bulkLocal.items = Array.from({ length: bulkTotal }, (_, i) =>
+      bm(300 + i, { title: `Bulk ${i}` })
+    );
+    const bulkStates = [];
+    const bulkEngine = createSyncEngine({
+      local: bulkLocal,
+      cloud: bulkCloud,
+      tombstones: bulkLocal.tombstones,
+      onState: (state) => bulkStates.push(state),
+    });
+    await bulkEngine.start();
+
+    expect(bulkPutSizes).toEqual([25, 10]);
+    expect(bulkStates).toContainEqual({
+      status: "syncing",
+      progress: { phase: "pushing", done: 0, total: bulkTotal },
+    });
+    expect(bulkStates).toContainEqual({
+      status: "syncing",
+      progress: { phase: "pushing", done: 25, total: bulkTotal },
+    });
+    expect(bulkStates).toContainEqual({
+      status: "syncing",
+      progress: { phase: "pushing", done: bulkTotal, total: bulkTotal },
+    });
+    expect(bulkStates[bulkStates.length - 1]).toEqual({ status: "synced" });
+    bulkEngine.stop();
+  });
+
+  it("retries only missing items and does not duplicate landed bookmarks when bulkAdd fails partway", async () => {
+    const baseLocal = localStore();
+    const retriedCreates = [];
+    const local = {
+      ...baseLocal,
+      create: async (item) => {
+        retriedCreates.push(item.uuid);
+        return baseLocal.create(item);
+      },
+      bulkAdd: async (items) => {
+        await baseLocal.create(items[0]);
+        await baseLocal.create(items[1]);
+        throw new Error("partial Chrome quota failure");
+      },
+    };
+    const cloud = cloudStore();
+    cloud.docs.set(UUID(401), bm(401, { title: "One" }));
+    cloud.docs.set(UUID(402), bm(402, { title: "Two" }));
+    cloud.docs.set(UUID(403), bm(403, { title: "Three" }));
+
+    const engine = createSyncEngine({ local, cloud, tombstones: baseLocal.tombstones });
+    await engine.start();
+    await settle();
+
+    expect(retriedCreates).toEqual([UUID(403)]);
+    expect(baseLocal.items.map((b) => b.uuid).sort()).toEqual([UUID(401), UUID(402), UUID(403)]);
+    expect(cloud.docs.size).toBe(3);
+
+    // A follow-up local reconcile must not create duplicates or re-upload fresh uuids.
+    await baseLocal.create(bm(404, { title: "Four" }));
+    await settle();
+    expect(baseLocal.items).toHaveLength(4);
+    expect(cloud.docs.size).toBe(4);
+    engine.stop();
+  });
 });

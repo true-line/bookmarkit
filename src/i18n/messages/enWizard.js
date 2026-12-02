@@ -88,4 +88,15 @@ export const wizardMessages = {
     validatedProject: "Project {project} · Auth & Firestore ready",
     validatedTitle: "Connected project",
   },
+  cloudSyncBar: {
+    adopting: "Adopting cloud bookmarks…",
+    connecting: "Connecting to Cloud Sync…",
+    error: "Cloud Sync error: {message}",
+    openSettings: "Sync settings",
+    progress: "{done} / {total}",
+    pulling: "Updating bookmarks from cloud…",
+    pushing: "Backing up bookmarks to cloud…",
+    syncing: "Syncing with cloud…",
+    unknownError: "Sync failed",
+  },
 };

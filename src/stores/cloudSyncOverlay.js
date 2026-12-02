@@ -9,6 +9,7 @@ import { isBookmarkUuid, mintBookmarkUuid } from "../utils/bookmarkUuid.js";
 import { isSafeHttpUrl } from "../utils/url.js";
 import { SIGN_IN_LINK_REFUSED, SIGN_IN_REQUIRED, savedSignInEmail } from "./signIn.js";
 import { clearStoreDraft, writeStoreChoice } from "./storeSetting.js";
+import { LOCAL_CREATE_BATCH_SIZE } from "./syncPlan.js";
 import { writeSyncEnabled } from "./syncSetting.js";
 
 const LEGACY_FIELDS = [
@@ -39,12 +40,48 @@ function buildLegacyLocalPayload(doc) {
   return payload;
 }
 
+export { LOCAL_CREATE_BATCH_SIZE };
+
+async function applyLegacyBatch({ local, batch, useBulkAdd, failedDocs }) {
+  const payloads = batch.map(buildLegacyLocalPayload);
+  let remaining = batch;
+  let remainingPayloads = payloads;
+  let preAdopted = 0;
+
+  if (useBulkAdd) {
+    try {
+      await local.bulkAdd(payloads);
+      return batch.length;
+    } catch {
+      const currentLocal = await local.list().catch(() => null);
+      if (Array.isArray(currentLocal)) {
+        remaining = filterDuplicateImports(batch, currentLocal).bookmarks;
+        preAdopted = batch.length - remaining.length;
+        const remainingSet = new Set(remaining);
+        remainingPayloads = payloads.filter((_, i) => remainingSet.has(batch[i]));
+      }
+    }
+  }
+
+  let retriedCount = 0;
+  for (let i = 0; i < remaining.length; i += 1) {
+    try {
+      await local.create(remainingPayloads[i]);
+      retriedCount += 1;
+    } catch (error) {
+      failedDocs.add(remaining[i]);
+      console.warn("Failed to adopt legacy cloud bookmark:", error);
+    }
+  }
+  return preAdopted + retriedCount;
+}
+
 /**
  * Adopt pre-#409 Firestore docs (whose document id is not a bookmark uuid)
  * back into the local composite store. Leaves cloud removal to the caller
  * once `syncEngine.start()` has safely mirrored their uuid copies back up.
  */
-export async function adoptLegacyCloudBookmarks({ local, cloud }) {
+export async function adoptLegacyCloudBookmarks({ local, cloud, onProgress, isStopped }) {
   const [localList, cloudList] = await Promise.all([local.list(), cloud.list()]);
   const legacyDocs = (cloudList || []).filter(
     (doc) => doc && !doc.deleted && !isBookmarkUuid(doc.uuid) && !isBookmarkUuid(doc.id)
@@ -57,16 +94,23 @@ export async function adoptLegacyCloudBookmarks({ local, cloud }) {
   const { bookmarks: missing } = filterDuplicateImports(safeLegacy, localList || []);
   const missingDocs = new Set(missing);
   const failedDocs = new Set();
+  const useBulkAdd = missing.length > 1 && typeof local.bulkAdd === "function";
   let adoptedCount = 0;
 
-  for (const doc of missing) {
-    try {
-      await local.create(buildLegacyLocalPayload(doc));
-      adoptedCount += 1;
-    } catch (error) {
-      failedDocs.add(doc);
-      console.warn("Failed to adopt legacy cloud bookmark:", error);
-    }
+  if (missing.length > 0 && !isStopped?.()) {
+    onProgress?.({ phase: "adopting", done: 0, total: missing.length });
+  }
+
+  for (let i = 0; i < missing.length; i += LOCAL_CREATE_BATCH_SIZE) {
+    if (isStopped?.()) return { adoptedCount, legacyIds: [] };
+    const batch = missing.slice(i, i + LOCAL_CREATE_BATCH_SIZE);
+    adoptedCount += await applyLegacyBatch({ local, batch, useBulkAdd, failedDocs });
+    if (isStopped?.()) return { adoptedCount, legacyIds: [] };
+    onProgress?.({
+      phase: "adopting",
+      done: Math.min(i + batch.length, missing.length),
+      total: missing.length,
+    });
   }
 
   const legacyIds = safeLegacy
@@ -166,7 +210,14 @@ export function createCloudSyncOverlay({
     }
 
     onSignIn?.(null);
-    const { adoptedCount, legacyIds } = await adoptLegacyCloudBookmarks({ local, cloud });
+    const { adoptedCount, legacyIds } = await adoptLegacyCloudBookmarks({
+      local,
+      cloud,
+      isStopped,
+      onProgress: (progress) => {
+        if (!stopped) onState?.({ status: "syncing", progress });
+      },
+    });
     if (stopped) return;
 
     const { createSyncEngine } = await import("./syncEngine.js");

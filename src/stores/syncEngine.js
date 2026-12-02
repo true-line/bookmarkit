@@ -14,17 +14,8 @@
 // - Expired tombstones (> `tombstoneTtlMs`, default 30 days) are pruned on
 //   startup and on subsequent sync activity at least an hour apart.
 
-import {
-  clampIso,
-  indexCloudDocs,
-  makeCloudTombstone,
-  mergeBookmarks,
-  parseBoundedTime,
-  sanitizeIncomingBookmark,
-  syncedFields,
-  syncedView,
-  uuidOf,
-} from "./syncMerge.js";
+import { indexCloudDocs, uuidOf } from "./syncMerge.js";
+import { LOCAL_CREATE_BATCH_SIZE, buildReconcilePlan, commitOutcomes } from "./syncPlan.js";
 import {
   TOMBSTONE_TTL_MS,
   createMemorySyncBase,
@@ -33,240 +24,123 @@ import {
 
 const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
-function indexLocal(list = []) {
-  const map = new Map();
-  for (const bookmark of list || []) {
-    const uuid = uuidOf(bookmark);
-    if (uuid) map.set(uuid, bookmark);
+async function pushCloudPuts({
+  cloud,
+  puts,
+  plan,
+  syncedBase,
+  syncedTombstones,
+  baseStore,
+  isActive,
+  onProgress,
+}) {
+  if (puts.length === 0) return true;
+  if (puts.length <= LOCAL_CREATE_BATCH_SIZE) {
+    await cloud.putMany(puts);
+    if (!isActive()) return false;
+    commitOutcomes({
+      uuids: [...plan.cloudPushUuids],
+      plan,
+      syncedBase,
+      syncedTombstones,
+      baseStore,
+    });
+    return true;
   }
-  return map;
+  const total = puts.length;
+  onProgress?.({ phase: "pushing", done: 0, total });
+  for (let i = 0; i < total; i += LOCAL_CREATE_BATCH_SIZE) {
+    const slice = puts.slice(i, i + LOCAL_CREATE_BATCH_SIZE);
+    await cloud.putMany(slice);
+    if (!isActive()) return false;
+    commitOutcomes({
+      uuids: slice.map((doc) => doc.uuid),
+      plan,
+      syncedBase,
+      syncedTombstones,
+      baseStore,
+    });
+    onProgress?.({ phase: "pushing", done: Math.min(i + slice.length, total), total });
+  }
+  return true;
 }
 
-function createEmptyPlan() {
-  return {
-    localCreates: [],
-    localUpdates: [],
-    localRemovals: [],
-    recordTombs: [],
-    clearTombs: [],
-    cloudPuts: [],
-    cloudPushUuids: new Set(),
-    nextLive: new Map(),
-    nextTombs: new Map(),
-  };
-}
-
-function recordCloudPush(plan, uuid, doc) {
-  plan.cloudPuts.push(doc);
-  plan.cloudPushUuids.add(uuid);
-}
-
-function planLivePair({ uuid, onLocal, onCloud, localDel, base, nowMs, plan }) {
-  if (localDel) plan.clearTombs.push(uuid);
-  const sanitized = sanitizeIncomingBookmark(onCloud);
-  if (!sanitized) {
-    const localFields = syncedFields(onLocal);
-    if (sanitizeIncomingBookmark(localFields)) {
-      recordCloudPush(plan, uuid, { ...localFields, uuid });
-      plan.nextLive.set(uuid, localFields);
-    }
-    return;
+async function retrySliceCreates({ local, slice, isActive, onProgress, state }) {
+  const existing = await local.list();
+  if (!isActive()) return false;
+  const presentUuids = new Set((existing || []).map(uuidOf).filter(Boolean));
+  let missingCount = 0;
+  for (const item of slice) {
+    if (!presentUuids.has(item.uuid)) missingCount += 1;
   }
-  const { merged, pushToCloud, applyToLocal } = mergeBookmarks(
-    base,
-    syncedFields(onLocal),
-    sanitized,
-    { nowMs }
-  );
-  if (applyToLocal) {
-    plan.localUpdates.push({ id: onLocal.id, ...merged, uuid });
+  state.done += slice.length - missingCount;
+  if (slice.length - missingCount > 0) {
+    onProgress?.({ phase: "pulling", done: state.done, total: state.total });
   }
-  if (pushToCloud) {
-    recordCloudPush(plan, uuid, { ...merged, uuid });
-  }
-  plan.nextLive.set(uuid, merged);
-}
-
-function planLocalVsCloudTomb({ uuid, onLocal, cloudDel, localDel, nowMs, plan }) {
-  if (parseBoundedTime(cloudDel, nowMs) >= parseBoundedTime(onLocal.updatedAt, nowMs)) {
-    plan.localRemovals.push({ uuid, id: onLocal.id });
-    plan.recordTombs.push({ uuid, deletedAt: cloudDel });
-    plan.nextTombs.set(uuid, cloudDel);
-    return;
-  }
-  if (localDel) plan.clearTombs.push(uuid);
-  const fields = syncedFields(onLocal);
-  recordCloudPush(plan, uuid, { ...fields, uuid });
-  plan.nextLive.set(uuid, fields);
-}
-
-function planCloudVsLocalTomb({ uuid, onCloud, localDel, base, nowMs, plan }) {
-  const cloudTime = parseBoundedTime(onCloud.updatedAt, nowMs);
-  const localDelTime = parseBoundedTime(localDel, nowMs);
-  const unchangedSinceSync = base && syncedView(onCloud) === syncedView(base);
-
-  if (unchangedSinceSync || localDelTime >= cloudTime) {
-    const rawDel = localDelTime >= cloudTime ? localDel : onCloud.updatedAt || localDel;
-    const effectiveDel = clampIso(rawDel, nowMs);
-    if (effectiveDel !== localDel) {
-      plan.recordTombs.push({ uuid, deletedAt: effectiveDel });
-    }
-    recordCloudPush(plan, uuid, makeCloudTombstone(uuid, effectiveDel));
-    plan.nextTombs.set(uuid, effectiveDel);
-    return;
-  }
-
-  const sanitized = sanitizeIncomingBookmark(onCloud);
-  if (!sanitized) return;
-
-  plan.clearTombs.push(uuid);
-  plan.localCreates.push({ uuid, fields: sanitized });
-  plan.nextLive.set(uuid, sanitized);
-}
-
-function planLocalOnly({ uuid, onLocal, localDel, base, source, plan }) {
-  if (localDel) plan.clearTombs.push(uuid);
-  if (base && source === "cloud" && syncedView(onLocal) === syncedView(base)) {
-    plan.localRemovals.push({ uuid, id: onLocal.id });
-    plan.clearTombs.push(uuid);
-    return;
-  }
-  const fields = syncedFields(onLocal);
-  recordCloudPush(plan, uuid, { ...fields, uuid });
-  plan.nextLive.set(uuid, fields);
-}
-
-function planCloudOnly({ uuid, onCloud, prevTomb, nowMs, plan }) {
-  if (prevTomb && parseBoundedTime(onCloud.updatedAt, nowMs) <= parseBoundedTime(prevTomb, nowMs)) {
-    plan.recordTombs.push({ uuid, deletedAt: prevTomb });
-    recordCloudPush(plan, uuid, makeCloudTombstone(uuid, prevTomb));
-    plan.nextTombs.set(uuid, prevTomb);
-    return;
-  }
-  const sanitized = sanitizeIncomingBookmark(onCloud);
-  if (!sanitized) return;
-  plan.localCreates.push({ uuid, fields: sanitized });
-  plan.nextLive.set(uuid, sanitized);
-}
-
-function planTombstonesOnly({ uuid, localDel, cloudDel, prevTomb, source, nowMs, plan }) {
-  if (localDel && cloudDel) {
-    const localMs = parseBoundedTime(localDel, nowMs);
-    const cloudMs = parseBoundedTime(cloudDel, nowMs);
-    if (localMs > cloudMs) {
-      recordCloudPush(plan, uuid, makeCloudTombstone(uuid, clampIso(localDel, nowMs)));
-      plan.nextTombs.set(uuid, clampIso(localDel, nowMs));
-      return;
-    }
-    if (cloudMs > localMs) {
-      plan.recordTombs.push({ uuid, deletedAt: cloudDel });
-    }
-    plan.nextTombs.set(uuid, cloudDel);
-    return;
-  }
-  if (localDel) {
-    if (source === "cloud" && prevTomb === localDel) {
-      plan.clearTombs.push(uuid);
-      return;
-    }
-    plan.nextTombs.set(uuid, localDel);
-    return;
-  }
-  if (cloudDel) {
-    plan.recordTombs.push({ uuid, deletedAt: cloudDel });
-    plan.nextTombs.set(uuid, cloudDel);
-  }
-}
-
-function planUuid(ctx) {
-  const { onLocal, onCloud, localDel, cloudDel } = ctx;
-  if (onLocal && onCloud) return planLivePair(ctx);
-  if (onLocal && cloudDel) return planLocalVsCloudTomb(ctx);
-  if (onCloud && localDel) return planCloudVsLocalTomb(ctx);
-  if (onLocal) return planLocalOnly(ctx);
-  if (onCloud) return planCloudOnly(ctx);
-  return planTombstonesOnly(ctx);
-}
-
-function commitOutcomes({ uuids, plan, syncedBase, syncedTombstones, baseStore }) {
-  let baseChanged = false;
-  for (const uuid of uuids) {
-    if (plan.nextLive.has(uuid)) {
-      const next = plan.nextLive.get(uuid);
-      if (syncedView(syncedBase.get(uuid)) !== syncedView(next) || !syncedBase.has(uuid)) {
-        syncedBase.set(uuid, next);
-        baseChanged = true;
-      }
-      syncedTombstones.delete(uuid);
-    } else if (plan.nextTombs.has(uuid)) {
-      syncedTombstones.set(uuid, plan.nextTombs.get(uuid));
-      if (syncedBase.delete(uuid)) baseChanged = true;
-    } else {
-      if (syncedBase.delete(uuid)) baseChanged = true;
-      syncedTombstones.delete(uuid);
-    }
-  }
-  if (baseChanged) baseStore.write(syncedBase);
-}
-
-async function applyLocalPlan({ local, tombstones, plan, isActive }) {
-  for (const { uuid, fields } of plan.localCreates) {
+  for (const { uuid, fields } of slice) {
+    if (presentUuids.has(uuid)) continue;
     await local.create({ ...fields, uuid });
     if (!isActive()) return false;
+    state.done += 1;
+    onProgress?.({ phase: "pulling", done: state.done, total: state.total });
+  }
+  return true;
+}
+
+async function applyLocalCreates({ local, creates, isActive, onProgress, state }) {
+  if (creates.length === 0) return true;
+  if (typeof local.bulkAdd === "function") {
+    for (let i = 0; i < creates.length; i += LOCAL_CREATE_BATCH_SIZE) {
+      const slice = creates.slice(i, i + LOCAL_CREATE_BATCH_SIZE);
+      try {
+        await local.bulkAdd(slice.map(({ uuid, fields }) => ({ ...fields, uuid })));
+      } catch {
+        if (!isActive()) return false;
+        if (!(await retrySliceCreates({ local, slice, isActive, onProgress, state }))) {
+          return false;
+        }
+        continue;
+      }
+      if (!isActive()) return false;
+      state.done += slice.length;
+      onProgress?.({ phase: "pulling", done: state.done, total: state.total });
+    }
+    return true;
+  }
+  for (const { uuid, fields } of creates) {
+    await local.create({ ...fields, uuid });
+    if (!isActive()) return false;
+    state.done += 1;
+    onProgress?.({ phase: "pulling", done: state.done, total: state.total });
+  }
+  return true;
+}
+
+async function applyLocalPlan({ local, tombstones, plan, isActive, onProgress }) {
+  const total = plan.localCreates.length + plan.localUpdates.length + plan.localRemovals.length;
+  const state = { done: 0, total };
+  if (total > 0) onProgress?.({ phase: "pulling", done: 0, total });
+
+  if (
+    !(await applyLocalCreates({ local, creates: plan.localCreates, isActive, onProgress, state }))
+  ) {
+    return false;
   }
   if (plan.localUpdates.length > 0) {
     await local.updateMany(plan.localUpdates);
     if (!isActive()) return false;
+    state.done += plan.localUpdates.length;
+    onProgress?.({ phase: "pulling", done: state.done, total });
   }
   if (plan.localRemovals.length > 0) {
     await local.removeMany(plan.localRemovals.map(({ id }) => id));
     if (!isActive()) return false;
+    state.done += plan.localRemovals.length;
+    onProgress?.({ phase: "pulling", done: state.done, total });
   }
-  if (plan.recordTombs.length > 0) {
-    tombstones.record(plan.recordTombs, { force: true });
-  }
-  if (plan.clearTombs.length > 0) {
-    tombstones.clear(plan.clearTombs);
-  }
+  if (plan.recordTombs.length > 0) tombstones.record(plan.recordTombs, { force: true });
+  if (plan.clearTombs.length > 0) tombstones.clear(plan.clearTombs);
   return isActive();
-}
-
-function buildReconcilePlan({
-  locals,
-  clouds,
-  localTombs,
-  cloudTombs,
-  syncedBase,
-  syncedTombstones,
-  source,
-  nowMs,
-}) {
-  const union = new Set([
-    ...locals.keys(),
-    ...clouds.keys(),
-    ...localTombs.keys(),
-    ...cloudTombs.keys(),
-    ...syncedBase.keys(),
-    ...syncedTombstones.keys(),
-  ]);
-  const plan = createEmptyPlan();
-  const nowIso = new Date(nowMs).toISOString();
-  for (const uuid of union) {
-    planUuid({
-      uuid,
-      onLocal: locals.get(uuid),
-      onCloud: clouds.get(uuid),
-      localDel: localTombs.get(uuid),
-      cloudDel: cloudTombs.get(uuid),
-      base: syncedBase.get(uuid) ?? null,
-      prevTomb: syncedTombstones.get(uuid) ?? null,
-      source,
-      nowMs,
-      nowIso,
-      plan,
-    });
-  }
-  return { union, plan };
 }
 
 function tombstonesChanged(a, b) {
@@ -301,6 +175,44 @@ async function loadCloudSnapshot({
   return indexed;
 }
 
+async function loadReconcileInputs({
+  local,
+  cloud,
+  tombstones,
+  tombstoneTtlMs,
+  shouldPrune,
+  syncedBase,
+  source,
+  nowMs,
+  isActive,
+}) {
+  let localList = await local.list();
+  if (!isActive()) return null;
+  let localTombs = new Map(Object.entries(tombstones.read()));
+  const snapshot = await loadCloudSnapshot({
+    cloud,
+    ttlMs: tombstoneTtlMs,
+    nowMs,
+    expireOld: shouldPrune,
+    syncedBaseSize: syncedBase.size,
+    source,
+    isActive,
+  });
+  if (!snapshot) return null;
+  if (shouldPrune && snapshot.expiredIds.length > 0 && cloud.removeMany) {
+    await cloud.removeMany(snapshot.expiredIds).catch(() => {});
+    if (!isActive()) return null;
+  }
+  const latestTombs = new Map(Object.entries(tombstones.read()));
+  if (tombstonesChanged(localTombs, latestTombs)) {
+    localList = await local.list();
+    if (!isActive()) return null;
+    localTombs = latestTombs;
+  }
+  if (localList.length === 0 && localTombs.size === 0 && syncedBase.size > 0) return null;
+  return { localList, localTombs, clouds: snapshot.live, cloudTombs: snapshot.tombs };
+}
+
 export function createSyncEngine({
   local,
   cloud,
@@ -314,10 +226,16 @@ export function createSyncEngine({
   let unsubs = [];
   let active = false;
   let lastPruneMs = 0;
-  let chain = Promise.resolve();
+  let running = false;
+  let hadError = false;
+  let pendingSources = [];
 
   const isActive = () => active;
-  const report = (status, error) => onState?.(error ? { status, error } : { status });
+  const report = (status, error) => {
+    if (status === "error") hadError = true;
+    else if (status === "synced") hadError = false;
+    onState?.(error ? { status, error } : { status });
+  };
 
   const reconcileBoth = async (source) => {
     if (!active) return;
@@ -327,97 +245,112 @@ export function createSyncEngine({
       lastPruneMs = nowMs;
       tombstones.prune(tombstoneTtlMs, nowMs);
     }
-    let localList = await local.list();
-    if (!active) return;
-    let localTombs = new Map(Object.entries(tombstones.read()));
-    const snapshot = await loadCloudSnapshot({
+    const inputs = await loadReconcileInputs({
+      local,
       cloud,
-      ttlMs: tombstoneTtlMs,
-      nowMs,
-      expireOld: shouldPrune,
-      syncedBaseSize: syncedBase.size,
+      tombstones,
+      tombstoneTtlMs,
+      shouldPrune,
+      syncedBase,
       source,
+      nowMs,
       isActive,
     });
-    if (!snapshot) return;
-    const { live: clouds, tombs: cloudTombs, expiredIds } = snapshot;
-    if (shouldPrune && expiredIds.length > 0 && cloud.removeMany) {
-      await cloud.removeMany(expiredIds).catch(() => {});
-      if (!active) return;
-    }
-    const latestTombs = new Map(Object.entries(tombstones.read()));
-    if (tombstonesChanged(localTombs, latestTombs)) {
-      localList = await local.list();
-      if (!active) return;
-      localTombs = new Map(Object.entries(tombstones.read()));
-    }
-    if (localList.length === 0 && localTombs.size === 0 && syncedBase.size > 0) {
-      return;
-    }
+    if (!inputs) return;
 
     const { union, plan } = buildReconcilePlan({
-      locals: indexLocal(localList),
-      clouds,
-      localTombs,
-      cloudTombs,
+      ...inputs,
       syncedBase,
       syncedTombstones,
       source,
       nowMs,
     });
 
-    if (!(await applyLocalPlan({ local, tombstones, plan, isActive }))) return;
+    let reportedSyncing = false;
+    const reportProgress = (progress) => {
+      if (!active) return;
+      reportedSyncing = true;
+      onState?.({ status: "syncing", progress });
+    };
+    if (
+      !(await applyLocalPlan({ local, tombstones, plan, isActive, onProgress: reportProgress }))
+    ) {
+      return;
+    }
     const localSettled = [...union].filter((uuid) => !plan.cloudPushUuids.has(uuid));
     commitOutcomes({ uuids: localSettled, plan, syncedBase, syncedTombstones, baseStore });
 
-    if (plan.cloudPuts.length > 0) {
-      await cloud.putMany(plan.cloudPuts);
-      if (!active) return;
-      commitOutcomes({
-        uuids: [...plan.cloudPushUuids],
+    if (
+      !(await pushCloudPuts({
+        cloud,
+        puts: plan.cloudPuts,
         plan,
         syncedBase,
         syncedTombstones,
         baseStore,
-      });
+        isActive,
+        onProgress: reportProgress,
+      }))
+    ) {
+      return;
+    }
+    if (source !== "startup" && (reportedSyncing || hadError) && active) report("synced");
+  };
+
+  const drainQueue = async () => {
+    if (running) return;
+    running = true;
+    try {
+      while (active && pendingSources.length > 0) {
+        const nextSource = pendingSources.shift();
+        try {
+          await reconcileBoth(nextSource);
+        } catch (error) {
+          if (active) report("error", error);
+        }
+      }
+    } finally {
+      running = false;
     }
   };
 
   const enqueueReconcile = (source) => {
-    chain = chain
-      .then(() => reconcileBoth(source))
-      .catch((error) => {
-        if (active) report("error", error);
-      });
+    if (!active) return;
+    if (!pendingSources.includes(source)) pendingSources.push(source);
+    if (!running) void drainQueue();
   };
 
   const shutdown = () => {
     active = false;
     unsubs.forEach((unsub) => unsub());
     unsubs = [];
+    pendingSources = [];
+    running = false;
     syncedBase = new Map();
     syncedTombstones = new Map();
     lastPruneMs = 0;
-    chain = Promise.resolve();
+    hadError = false;
   };
 
   return {
     async start() {
       report("starting");
       active = true;
+      running = true;
       syncedBase = baseStore.read();
-      const startup = chain.then(() => reconcileBoth("startup"));
-      chain = startup;
       unsubs.push(local.subscribe(() => enqueueReconcile("local")));
       unsubs.push(cloud.subscribe(() => enqueueReconcile("cloud")));
       try {
-        await startup;
+        await reconcileBoth("startup");
       } catch (error) {
         shutdown();
         report("error", error);
         throw error;
+      } finally {
+        running = false;
       }
-      report("synced");
+      if (active) report("synced");
+      if (active && pendingSources.length > 0) void drainQueue();
     },
 
     stop() {

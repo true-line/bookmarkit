@@ -359,4 +359,51 @@ describe("cloudSyncOverlay (#409 phase 3)", () => {
     expect(localStorage.getItem(STORE_DRAFT_KEY)).toBeNull();
     expect(onSignIn).toHaveBeenLastCalledWith(null);
   });
+
+  it("batches legacy cloud bookmark adoption via bulkAdd and emits adopting progress", async () => {
+    const bulkAddCalls = [];
+    const baseLocal = makeLocalStore();
+    const local = {
+      ...baseLocal,
+      bulkAdd: vi.fn(async (items) => {
+        bulkAddCalls.push(items.length);
+        const created = [];
+        for (const item of items) created.push(await baseLocal.create(item));
+        return created;
+      }),
+    };
+    const total = 30;
+    const legacyDocs = Array.from({ length: total }, (_, i) => ({
+      id: `leg-${i}`,
+      title: `Legacy ${i}`,
+      url: `https://legacy${i}.example`,
+      tags: [],
+      folder: "",
+    }));
+    const cloud = makeCloudStore(legacyDocs);
+    const states = [];
+    getStoreMock.mockResolvedValue(cloud);
+
+    const overlay = createCloudSyncOverlay({
+      local,
+      config: { firebaseConfig: FIREBASE_CONFIG, appId: "proj" },
+      onState: (state) => states.push(state),
+      onSignIn: vi.fn(),
+      onAdopted: vi.fn(),
+      onError: vi.fn(),
+    });
+
+    await overlay.start();
+
+    expect(bulkAddCalls).toEqual([25, 5]);
+    expect(states).toContainEqual({
+      status: "syncing",
+      progress: { phase: "adopting", done: 25, total },
+    });
+    expect(states).toContainEqual({
+      status: "syncing",
+      progress: { phase: "adopting", done: total, total },
+    });
+    expect(states[states.length - 1]).toEqual({ status: "synced" });
+  });
 });

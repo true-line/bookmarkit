@@ -422,4 +422,107 @@ describe("deletion tombstones (#409 phase 4)", () => {
     expect(localStorage.getItem(`bm_meta:${b.id}`)).not.toBeNull();
     expect((await store.list()).map((item) => item.uuid)).toEqual([b.uuid]);
   });
+
+  it("flushes subscribers immediately on explicit bulkAdd writes even during Chrome event bursts", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const snapshots = [];
+    store.subscribe((all) => snapshots.push(all.length));
+
+    await store.bulkAdd([
+      { title: "One", url: "https://one.example" },
+      { title: "Two", url: "https://two.example" },
+    ]);
+    await store.bulkAdd([{ title: "Three", url: "https://three.example" }]);
+
+    // Even immediately after await (before the 50ms debounce expires), subscribers already saw both flushes.
+    expect(snapshots).toEqual([2, 3]);
+    store.teardown();
+  });
+
+  it("preserves explicit patch.createdAt in update", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const created = await store.create({
+      title: "Original",
+      url: "https://orig.example",
+      createdAt: "2024-01-01T00:00:00.000Z",
+    });
+
+    const olderCreatedAt = "2023-05-01T12:00:00.000Z";
+    await store.update(created.id, { createdAt: olderCreatedAt });
+    expect((await store.list()).find((b) => b.id === created.id).createdAt).toBe(olderCreatedAt);
+    store.teardown();
+  });
+
+  it("records tombstones when the bookmarkit Chrome folder itself is deleted directly", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const item = await store.create({ title: "Folder Victim", url: "https://victim.example" });
+
+    const [tree] = await globalThis.chrome.bookmarks.getTree();
+    const bar = tree.children.find((n) => n.id === "1");
+    const rootFolder = bar.children.find((n) => n.title === "bookmarkit");
+    await globalThis.chrome.bookmarks.remove(rootFolder.id);
+
+    const remaining = await store.list();
+    expect(remaining).toEqual([]);
+    expect(readTombstones()[item.uuid]).toEqual(expect.any(String));
+    store.teardown();
+  });
+
+  it("does not reject completed writes when post-write notify list() fails", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    store.subscribe(() => {});
+
+    const origGetTree = globalThis.chrome.bookmarks.getTree;
+    let getTreeCalls = 0;
+    globalThis.chrome.bookmarks.getTree = async () => {
+      getTreeCalls += 1;
+      if (getTreeCalls >= 2) throw new Error("transient read failure");
+      return origGetTree();
+    };
+
+    try {
+      const saved = await store.create({ title: "Saved", url: "https://saved.example" });
+      expect(saved).toMatchObject({ title: "Saved", url: "https://saved.example" });
+    } finally {
+      globalThis.chrome.bookmarks.getTree = origGetTree;
+    }
+    store.teardown();
+  });
+
+  it("writes metadata and uuids for landed bookmarks when bulkAdd fails partway", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const u1 = mintBookmarkUuid();
+    const u2 = mintBookmarkUuid();
+    const u3 = mintBookmarkUuid();
+
+    const origCreate = globalThis.chrome.bookmarks.create;
+    globalThis.chrome.bookmarks.create = async (node) => {
+      if (node.url === "https://fail.example") throw new Error("quota exceeded");
+      return origCreate(node);
+    };
+
+    try {
+      await expect(
+        store.bulkAdd([
+          { title: "One", url: "https://one.example", uuid: u1 },
+          { title: "Fail", url: "https://fail.example", uuid: u2 },
+          { title: "Three", url: "https://three.example", uuid: u3 },
+        ])
+      ).rejects.toThrow(/quota exceeded/);
+    } finally {
+      globalThis.chrome.bookmarks.create = origCreate;
+    }
+
+    const listed = await store.list();
+    expect(listed.map((b) => [b.title, b.uuid])).toEqual([
+      ["One", u1],
+      ["Three", u3],
+    ]);
+    store.teardown();
+  });
 });

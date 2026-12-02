@@ -1716,6 +1716,18 @@ body {
   border-radius: var(--ui-radius-full);
   transition: width var(--ui-duration-state) var(--ui-ease-state);
 }
+.ui-sweep-fill--indeterminate {
+  width: 38%;
+  animation: ui-sweep-indeterminate 1.3s ease-in-out infinite;
+}
+@keyframes ui-sweep-indeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
 
 /* ─── Narrow viewports ────────────────────────────────────────────────────
    The action row is one nowrap, horizontally scrollable strip: once the view
@@ -2411,4 +2423,14 @@ textarea {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-sweep-fill--indeterminate {
+    width: 100%;
+    transform: none;
+  }
+}
+[data-ui-motion="reduce"] .ui-sweep-fill--indeterminate {
+  width: 100%;
+  transform: none;
 }

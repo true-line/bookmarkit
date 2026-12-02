@@ -20,21 +20,32 @@ export function createChromeBookmarksStore() {
   let mutationDepth = 0;
   let notifyTimer = null;
   let rootCreatedWithoutData = false;
+  let knownRootId = null;
+  let rootRemovedExplicitly = false;
 
   const notify = async () => {
     if (notifyTimer) {
       clearTimeout(notifyTimer);
       notifyTimer = null;
     }
+    if (typeof chrome === "undefined" || !chrome?.bookmarks) return;
     const all = await api.list();
     listeners.forEach((cb) => cb(all));
+  };
+
+  const notifySafely = async () => {
+    try {
+      await notify();
+    } catch (error) {
+      console.warn("Failed to notify Chrome bookmark listeners:", error);
+    }
   };
 
   const scheduleNotify = () => {
     if (notifyTimer) clearTimeout(notifyTimer);
     notifyTimer = setTimeout(() => {
       notifyTimer = null;
-      notify();
+      void notifySafely();
     }, EXTERNAL_NOTIFY_DEBOUNCE_MS);
   };
 
@@ -48,7 +59,7 @@ export function createChromeBookmarksStore() {
     mutationDepth += 1;
     try {
       const result = await write();
-      if (mutationDepth === 1) await notify();
+      if (mutationDepth === 1) await notifySafely();
       return result;
     } catch (error) {
       if (mutationDepth === 1) scheduleNotify();
@@ -79,12 +90,19 @@ export function createChromeBookmarksStore() {
     const existing = (bar.children || []).find(
       (n) => n.title === ROOT_FOLDER_TITLE && n.url === undefined
     );
-    if (existing) return { id: existing.id, created: false };
+    if (existing) {
+      knownRootId = existing.id;
+      rootRemovedExplicitly = false;
+      return { id: existing.id, created: false };
+    }
     const created = await chrome.bookmarks.create({
       parentId: bar.id,
       title: ROOT_FOLDER_TITLE,
     });
-    return { id: created.id, created: true };
+    knownRootId = created.id;
+    const wasRemoved = rootRemovedExplicitly;
+    rootRemovedExplicitly = false;
+    return { id: created.id, created: !wasRemoved };
   };
 
   const ensureRootFolder = async () => (await resolveRootFolder()).id;
@@ -229,6 +247,7 @@ export function createChromeBookmarksStore() {
     return {
       created: settled.filter((r) => r.status === "fulfilled").map((r) => r.value),
       failures: settled.filter((r) => r.status === "rejected").map((r) => r.reason),
+      settledNodes: settled.map((r) => (r.status === "fulfilled" ? r.value : null)),
       newFolders,
     };
   };
@@ -273,13 +292,17 @@ export function createChromeBookmarksStore() {
       if (mutationDepth > 0) return;
       scheduleNotify();
     };
+    const onRemoved = (id) => {
+      if (knownRootId && id === knownRootId) rootRemovedExplicitly = true;
+      onChange();
+    };
     chrome.bookmarks.onCreated.addListener(onChange);
-    chrome.bookmarks.onRemoved.addListener(onChange);
+    chrome.bookmarks.onRemoved.addListener(onRemoved);
     chrome.bookmarks.onChanged.addListener(onChange);
     chrome.bookmarks.onMoved.addListener(onChange);
     return () => {
       chrome.bookmarks.onCreated.removeListener(onChange);
-      chrome.bookmarks.onRemoved.removeListener(onChange);
+      chrome.bookmarks.onRemoved.removeListener(onRemoved);
       chrome.bookmarks.onChanged.removeListener(onChange);
       chrome.bookmarks.onMoved.removeListener(onChange);
     };
@@ -453,7 +476,7 @@ export function createChromeBookmarksStore() {
       });
     },
     async bulkAdd(bookmarks) {
-      const { created, failures } = await mutate(async () => {
+      const { created, failures, settledNodes } = await mutate(async () => {
         const result = await createInFolders(bookmarks);
         // A folder opened for a bookmark that never landed is a shell too.
         if (result.failures.length > 0) await pruneFoldersCreatedBy(result.newFolders);
@@ -461,8 +484,13 @@ export function createChromeBookmarksStore() {
         return result;
       });
       // Adding is additive, so the bookmarks that did land are kept, but the
-      // caller still hears that the rest did not.
-      if (failures.length > 0) throw failures[0];
+      // caller still hears that the rest did not. Attach settledNodes so the
+      // composite layer can still persist bm_meta/uuids for landed nodes.
+      if (failures.length > 0) {
+        const err = failures[0] instanceof Error ? failures[0] : new Error(String(failures[0]));
+        err.settledNodes = settledNodes;
+        throw err;
+      }
       // No failures, so created[i] is the node for bookmarks[i].
       return created.map((n, i) => toBookmark(n, folderPathOf(bookmarks[i])));
     },
