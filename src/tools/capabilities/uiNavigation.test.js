@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { applyAgentPlan, mergeAgentPlan } from "../../utils/bookmarkFilters.js";
 import { UNFILED } from "../../utils/folderTree.js";
 import { EMPTY_FILTERS } from "../../utils/manualFilters.js";
 import { ERROR_CODES } from "../schema.js";
@@ -181,5 +182,91 @@ describe("ui.navigation tools (#395)", () => {
 
     expect(executeOpenBookmark({ id: "1" }, ctrl).ok).toBe(true);
     expect(ctrl.openBookmark).toHaveBeenCalledWith(LIST[0]);
+  });
+
+  it("supports anyQueries, excludeQueries, includeAnyTags, and labeled ids with matchedCount (#435)", () => {
+    const ctrl = makeController({
+      getBookmarks: () => [
+        { id: "1", title: "Jazz Concert", url: "https://jazz.example", tags: ["music"] },
+        { id: "2", title: "Guitar Shop", url: "https://guitar.example", tags: ["instruments"] },
+        { id: "3", title: "Garden Notes", url: "https://garden.example", tags: ["home"] },
+      ],
+    });
+
+    const anyRes = executeSetAgentFilter(
+      { anyQueries: ["concert", "guitar"], includeAnyTags: ["music", "instruments"] },
+      ctrl
+    );
+    expect(anyRes.ok).toBe(true);
+    expect(anyRes.data.matchedCount).toBe(2);
+    expect(ctrl.setAgentPlan).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          action: "searchAnyBookmarks",
+          parameters: { terms: ["concert", "guitar"] },
+        }),
+        expect.objectContaining({
+          action: "findWithAnyTags",
+          parameters: { tags: ["music", "instruments"] },
+        }),
+      ],
+      { merge: false }
+    );
+
+    const idRes = executeSetAgentFilter(
+      { ids: ["2", " 2 ", "3"], excludeQueries: ["garden"], label: "Music picks" },
+      ctrl
+    );
+    expect(idRes.ok).toBe(true);
+    expect(idRes.data.matchedCount).toBe(1);
+    expect(ctrl.setAgentPlan).toHaveBeenLastCalledWith(
+      [
+        expect.objectContaining({
+          action: "matchIds",
+          parameters: { ids: ["2", "3"], label: "Music picks" },
+        }),
+        expect.objectContaining({
+          action: "excludeBookmarks",
+          parameters: { terms: ["garden"] },
+        }),
+      ],
+      { merge: false }
+    );
+  });
+
+  it("applies query, anyQueries, and ids together without slot clobbering (#435)", () => {
+    const bookmarks = [
+      { id: "1", title: "Live Jazz Concert", url: "https://jazz.example", tags: ["music"] },
+      { id: "2", title: "Live Acoustic Concert", url: "https://guitar.example", tags: ["music"] },
+      { id: "3", title: "Live Piano Solo", url: "https://piano.example", tags: ["music"] },
+      { id: "4", title: "Recorded Jazz Trio", url: "https://trio.example", tags: ["music"] },
+    ];
+    let storedPlan = null;
+    const ctrl = makeController({
+      getBookmarks: () => bookmarks,
+      setAgentPlan: vi.fn((steps, { merge } = {}) => {
+        storedPlan = merge ? mergeAgentPlan(storedPlan, steps) : mergeAgentPlan([], steps);
+        return storedPlan;
+      }),
+    });
+
+    const combined = executeSetAgentFilter(
+      {
+        query: "live",
+        anyQueries: ["concert", "guitar"],
+        ids: ["1", "3", "4"],
+      },
+      ctrl
+    );
+
+    expect(combined.ok).toBe(true);
+    expect(combined.data.activePlanSteps).toBe(3);
+    expect(combined.data.matchedCount).toBe(1);
+    expect(storedPlan.map((step) => step.action)).toEqual([
+      "searchBookmarks",
+      "searchAnyBookmarks",
+      "matchIds",
+    ]);
+    expect(applyAgentPlan(storedPlan, bookmarks).map((b) => b.id)).toEqual(["1"]);
   });
 });

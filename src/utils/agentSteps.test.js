@@ -5,6 +5,9 @@ import {
   classifyStepOutcome,
   formatFallbackToolName,
   formatRunningStatus,
+  formatStepDetail,
+  formatTokenSummary,
+  hasVisibleRunContent,
   resolveToolLabel,
 } from "./agentSteps.js";
 
@@ -49,5 +52,44 @@ describe("utils/agentSteps (#399)", () => {
       "Librarian · Search bookmarks…"
     );
     expect(formatRunningStatus("", null, t)).toBe("Working…");
+  });
+
+  it("formats step details, token summaries, and live/limit visibility (#435)", () => {
+    expect(
+      formatStepDetail(
+        {
+          toolName: "bookmarks_search",
+          args: { anyQueries: ["music", "concert", "guitar", "piano"] },
+          result: okResult({ total: 7 }),
+        },
+        t
+      )
+    ).toBe("[music, concert, guitar +1] · 7 matches");
+
+    expect(
+      formatStepDetail(
+        {
+          toolName: "view_set_agent_filter",
+          args: { ids: ["1", "2"], label: "Music picks" },
+          result: okResult({ matchedCount: 2 }),
+        },
+        t
+      )
+    ).toBe('"Music picks" · 2 shown');
+
+    expect(
+      formatTokenSummary(
+        { inputTokens: 800, outputTokens: 200, totalTokens: 1000 },
+        { inputTokens: 1800, outputTokens: 400, totalTokens: 2200 },
+        t
+      )
+    ).toEqual({
+      label: "1,000 tokens",
+      sessionLabel: "Session: 2,200",
+      tooltip: "800 in · 200 out · Session total: 2,200",
+    });
+
+    expect(hasVisibleRunContent({ progressText: "Checking concerts…" })).toBe(true);
+    expect(hasVisibleRunContent({ stepLimitReached: true })).toBe(true);
   });
 });

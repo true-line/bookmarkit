@@ -3,13 +3,18 @@
 // internal bookkeeping like `faviconUrl` or credentials.
 
 import {
+  excludeBookmarks,
+  filterByIds,
   filterByRating,
   findIncludes,
   findStartsWith,
+  findWithAnyTags,
   findWithTags,
+  searchAnyBookmarks,
   searchBookmarks,
   sortBookmarks,
 } from "../../utils/bookmarkFilters.js";
+import { COMMON_FILTER_PROPERTIES, SORT_FIELDS } from "./filterSchema.js";
 import {
   UNFILED,
   buildFolderTree,
@@ -64,6 +69,13 @@ const toDetailItem = (b) => ({
 
 function applyStructuralFilters(input, list) {
   let results = list;
+  if (Array.isArray(input.ids) && input.ids.length > 0) results = filterByIds(input.ids, results);
+  if (Array.isArray(input.anyQueries) && input.anyQueries.length > 0) {
+    results = searchAnyBookmarks(input.anyQueries, results);
+  }
+  if (Array.isArray(input.excludeQueries) && input.excludeQueries.length > 0) {
+    results = excludeBookmarks(input.excludeQueries, results);
+  }
   const fm = input.fieldMatch;
   if (fm && typeof fm === "object" && typeof fm.value === "string") {
     results =
@@ -74,6 +86,9 @@ function applyStructuralFilters(input, list) {
   const inc = Array.isArray(input.includeTags) ? input.includeTags : [];
   const exc = Array.isArray(input.excludeTags) ? input.excludeTags : [];
   if (inc.length > 0 || exc.length > 0) results = findWithTags(inc, exc, results);
+  if (Array.isArray(input.includeAnyTags) && input.includeAnyTags.length > 0) {
+    results = findWithAnyTags(input.includeAnyTags, results);
+  }
 
   const folder = typeof input.folder === "string" ? input.folder.trim() : "";
   if (input.unfiled === true) results = findInFolder(UNFILED, results);
@@ -249,8 +264,6 @@ export function executeGetAppState(_args, controller) {
   return okResult(controller.getUiState());
 }
 
-const SORT_ENUM = ["title", "url", "rating", "folderId", "createdAt", "updatedAt", "lastOpenedAt"];
-
 export const bookmarksSearchTool = {
   name: "bookmarks_search",
   toolset: "collection.read",
@@ -259,42 +272,16 @@ export const bookmarksSearchTool = {
   surfaces: SURFACES_ALL,
   annotations: READ_ANNOTATIONS,
   description:
-    "Search and filter saved bookmarks. Free-text query matches title, URL, description, and tags " +
-    "(substring, semantic, or hybrid). Narrow with fieldMatch, includeTags/excludeTags, folder " +
-    '(e.g. "Work/ML", subfolders included), unfiled: true, rating bounds, unratedOnly, brokenOnly, ' +
-    "neverOpened, or untagged. Omit filters to browse in store order. Returns paginated { items, total, offset, limit, truncated }.",
+    "Search and filter saved bookmarks. Use anyQueries for broad multi-keyword OR matching (title, URL, " +
+    "description, tags, folder), query for single-term or semantic/hybrid search, excludeQueries, ids, " +
+    "includeTags/includeAnyTags/excludeTags, folder, unfiled, rating bounds, brokenOnly, neverOpened, " +
+    "or untagged. Returns paginated { items, total, offset, limit, truncated }.",
   inputSchema: {
     type: "object",
     properties: {
-      query: { type: "string", maxLength: 500, description: "Free-text search terms." },
+      ...COMMON_FILTER_PROPERTIES,
       mode: { type: "string", enum: ["substring", "semantic", "hybrid"] },
-      fieldMatch: {
-        type: "object",
-        properties: {
-          field: { type: "string", enum: ["title", "url", "description", "tags"] },
-          op: { type: "string", enum: ["includes", "startsWith"] },
-          value: { type: "string", maxLength: 500 },
-        },
-        required: ["field", "op", "value"],
-        additionalProperties: false,
-      },
-      includeTags: { type: "array", items: { type: "string", maxLength: 100 }, maxItems: 50 },
-      excludeTags: { type: "array", items: { type: "string", maxLength: 100 }, maxItems: 50 },
-      folder: {
-        type: "string",
-        maxLength: 500,
-        description: 'Folder path like "Work/ML". Subfolders included.',
-      },
-      unfiled: { type: "boolean", description: "Only bookmarks with no folder. Overrides folder." },
-      minRating: { type: "integer", minimum: 0, maximum: 5 },
-      maxRating: { type: "integer", minimum: 0, maximum: 5 },
-      exactRating: { type: "integer", minimum: 0, maximum: 5 },
-      unratedOnly: { type: "boolean" },
-      brokenOnly: { type: "boolean" },
-      neverOpened: { type: "boolean" },
-      untagged: { type: "boolean" },
-      sortBy: { type: "string", enum: SORT_ENUM },
-      order: { type: "string", enum: ["asc", "desc"] },
+      sortBy: { type: "string", enum: SORT_FIELDS },
       offset: { type: "integer", minimum: 0 },
       limit: { type: "integer", minimum: 1, maximum: MAX_RESULT_LIMIT },
     },

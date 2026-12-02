@@ -7,6 +7,27 @@ import { findBrokenLinks } from "./linkHealth.js";
 import { findNeverOpened } from "./openHistory.js";
 import { mergeSemanticMatches } from "./semanticSearch.js";
 
+const matchesBookmarkTerm = (b, lower) =>
+  (b.title?.toLowerCase() || "").includes(lower) ||
+  (b.url?.toLowerCase() || "").includes(lower) ||
+  (b.description?.toLowerCase() || "").includes(lower) ||
+  (b.folderId?.toLowerCase() || "").includes(lower) ||
+  (Array.isArray(b.tags) &&
+    b.tags.some((tag) =>
+      String(tag ?? "")
+        .toLowerCase()
+        .includes(lower)
+    ));
+
+const normalizeTerms = (terms = []) =>
+  (Array.isArray(terms) ? terms : [])
+    .map((term) =>
+      String(term ?? "")
+        .trim()
+        .toLowerCase()
+    )
+    .filter(Boolean);
+
 export const searchBookmarks = (searchTerm, list) => {
   const lower = (searchTerm || "").toLowerCase();
   if (!lower) return list;
@@ -19,12 +40,40 @@ export const searchBookmarks = (searchTerm, list) => {
   );
 };
 
+export const searchAnyBookmarks = (terms = [], list = []) => {
+  const clean = normalizeTerms(terms);
+  if (clean.length === 0) return list;
+  return list.filter((b) => clean.some((term) => matchesBookmarkTerm(b, term)));
+};
+
+export const excludeBookmarks = (terms = [], list = []) => {
+  const clean = normalizeTerms(terms);
+  if (clean.length === 0) return list;
+  return list.filter((b) => !clean.some((term) => matchesBookmarkTerm(b, term)));
+};
+
+export const filterByIds = (ids = [], list = []) => {
+  const keep = new Set(
+    (Array.isArray(ids) ? ids : []).map((id) => String(id ?? "").trim()).filter(Boolean)
+  );
+  if (keep.size === 0) return [];
+  return list.filter((b) => keep.has(String(b?.id ?? "")));
+};
+
 // The single normalization rule for tag equality. Tags reach the store unnormalized — JSON import
 // passes `tags` straight through, and the agent can emit whatever the LLM produced — so both sides
 // of every comparison must be normalized identically. deriveTagCounts (manualFilters.js) builds the
 // chip facets with this same function, which is what keeps a chip's count and the result of
 // clicking it in agreement (Codex, #58).
 export const normalizeTag = (tag) => (tag ?? "").toString().trim().toLowerCase();
+
+export const findWithAnyTags = (tags = [], list = []) => {
+  const lower = (Array.isArray(tags) ? tags : []).map(normalizeTag).filter(Boolean);
+  if (lower.length === 0) return list;
+  return list.filter(
+    (b) => Array.isArray(b?.tags) && b.tags.some((tag) => lower.includes(normalizeTag(tag)))
+  );
+};
 
 export const findWithTags = (includeTags = [], excludeTags = [], list) => {
   // Blank query tags are dropped rather than compared: an empty include would otherwise match
@@ -127,7 +176,9 @@ export const sortStepsByPriority = (steps = []) => {
  * compete for the same slot: otherwise searching "pinecone" and then "sourdough"
  * leaves both in the plan and the view narrows to nothing.
  */
-const slotOf = (action) => (action === "semanticMatches" ? "searchBookmarks" : action);
+const SEARCH_SLOT_ACTIONS = new Set(["semanticMatches"]);
+
+const slotOf = (action) => (SEARCH_SLOT_ACTIONS.has(action) ? "searchBookmarks" : action);
 
 // #20: Merge a newly parsed plan into the accumulated one. New steps replace any
 // prior step with the same action (so re-searching a different term does not
@@ -217,10 +268,14 @@ const applyFolderStep = (parameters, list) => {
  */
 export const DISPLAY_ACTIONS = new Set([
   "searchBookmarks",
+  "searchAnyBookmarks",
+  "excludeBookmarks",
+  "matchIds",
   "semanticMatches",
   "findIncludes",
   "findStartsWith",
   "findWithTags",
+  "findWithAnyTags",
   "findInFolder",
   "findUntagged",
   "filterByRating",
@@ -245,6 +300,15 @@ export const applyAgentPlan = (plan, list) => {
     switch (action) {
       case "searchBookmarks":
         currentResults = searchBookmarks(parameters.searchTerm || "", currentResults);
+        break;
+      case "searchAnyBookmarks":
+        currentResults = searchAnyBookmarks(parameters.terms || [], currentResults);
+        break;
+      case "excludeBookmarks":
+        currentResults = excludeBookmarks(parameters.terms || [], currentResults);
+        break;
+      case "matchIds":
+        currentResults = filterByIds(parameters.ids || [], currentResults);
         break;
       // #46: a search the app widened with vector matches. It carries its own
       // search term rather than layering onto a `searchBookmarks` step, because
@@ -279,6 +343,9 @@ export const applyAgentPlan = (plan, list) => {
           parameters.excludeTags || [],
           currentResults
         );
+        break;
+      case "findWithAnyTags":
+        currentResults = findWithAnyTags(parameters.tags || [], currentResults);
         break;
       case "findInFolder":
         currentResults = applyFolderStep(parameters, currentResults);

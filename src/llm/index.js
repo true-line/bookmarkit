@@ -246,6 +246,7 @@ function buildProviderAdapter(name, options, buildModel, listModels) {
       maxSteps = 6,
       signal,
       onStep,
+      onProgress,
     } = {}) => {
       const id = chosenModel();
       const vendor = await loadVendor();
@@ -260,6 +261,7 @@ function buildProviderAdapter(name, options, buildModel, listModels) {
         temperature: temp,
         signal,
         onStep,
+        onProgress,
       });
     },
     listModels,
