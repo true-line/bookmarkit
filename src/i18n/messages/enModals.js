@@ -410,9 +410,6 @@ export const surfaceMessages = {
     saveFailed: "Couldn't save. Try the full app.",
     saved: "Saved",
     saving: "Saving…",
-    // #369: the popup cannot host the sign-in round trip; the full app can.
-    signInRequired:
-      "BookmarkIt is signed out of its cloud bookmarks. Open BookmarkIt and sign in with an email link.",
     storeNotReady: "Store not ready — try again in a moment.",
     tabReadFailed: "Couldn't read the current tab.",
     tagsLabel: "Tags",

@@ -61,7 +61,7 @@ export const wizardMessages = {
       "Cloud Sync is active with {cloud}. Changes in Chrome bookmarks mirror automatically.",
     mergePausedBody: "Cloud Sync for {cloud} is paused. Your Chrome bookmarks stay live and local.",
     mergeSyncedNote:
-      "Saves, edits, folder moves, and deletes mirror between this Chrome profile and Firestore while sync is on.",
+      "Saves, edits, folder moves, and deletes mirror between this Chrome profile and Firestore while sync is on, and merge automatically when you reconnect.",
     panelLabel: "Wizard step",
     pasteLabel: "Paste the web app config JSON",
     pastePlaceholder: '{ "apiKey": "AIza…", "projectId": "your-project" }',

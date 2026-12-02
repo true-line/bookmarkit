@@ -47,7 +47,7 @@ function buildLegacyLocalPayload(doc) {
 export async function adoptLegacyCloudBookmarks({ local, cloud }) {
   const [localList, cloudList] = await Promise.all([local.list(), cloud.list()]);
   const legacyDocs = (cloudList || []).filter(
-    (doc) => doc && !isBookmarkUuid(doc.uuid) && !isBookmarkUuid(doc.id)
+    (doc) => doc && !doc.deleted && !isBookmarkUuid(doc.uuid) && !isBookmarkUuid(doc.id)
   );
   if (legacyDocs.length === 0) {
     return { adoptedCount: 0, legacyIds: [] };
