@@ -16,15 +16,13 @@
 
 import {
   clampIso,
-  isCloudTombstone,
+  indexCloudDocs,
   makeCloudTombstone,
   mergeBookmarks,
   parseBoundedTime,
-  parseTime,
   sanitizeIncomingBookmark,
   syncedFields,
   syncedView,
-  tombstoneTimeOf,
   uuidOf,
 } from "./syncMerge.js";
 import {
@@ -42,33 +40,6 @@ function indexLocal(list = []) {
     if (uuid) map.set(uuid, bookmark);
   }
   return map;
-}
-
-function indexCloud(list = [], { ttlMs, nowMs, expireOld = false } = {}) {
-  const live = new Map();
-  const tombs = new Map();
-  const expiredIds = [];
-  for (const doc of list || []) {
-    const uuid = uuidOf(doc);
-    if (!uuid) continue;
-    if (isCloudTombstone(doc)) {
-      const rawDel = tombstoneTimeOf(doc);
-      const rawMs = parseTime(rawDel);
-      if (!rawMs) {
-        if (expireOld) expiredIds.push(uuid);
-        continue;
-      }
-      const delAt = clampIso(rawDel, nowMs);
-      if (expireOld && nowMs - parseTime(delAt) > ttlMs) {
-        expiredIds.push(uuid);
-      } else {
-        tombs.set(uuid, delAt);
-      }
-      continue;
-    }
-    live.set(uuid, doc);
-  }
-  return { live, tombs, expiredIds };
 }
 
 function createEmptyPlan() {
@@ -94,7 +65,11 @@ function planLivePair({ uuid, onLocal, onCloud, localDel, base, nowMs, plan }) {
   if (localDel) plan.clearTombs.push(uuid);
   const sanitized = sanitizeIncomingBookmark(onCloud);
   if (!sanitized) {
-    plan.nextLive.set(uuid, base ?? syncedFields(onLocal));
+    const localFields = syncedFields(onLocal);
+    if (sanitizeIncomingBookmark(localFields)) {
+      recordCloudPush(plan, uuid, { ...localFields, uuid });
+      plan.nextLive.set(uuid, localFields);
+    }
     return;
   }
   const { merged, pushToCloud, applyToLocal } = mergeBookmarks(
@@ -294,9 +269,36 @@ function buildReconcilePlan({
   return { union, plan };
 }
 
-function isTransientEmptyRead({ localList, cloudList, localTombs, cloudTombs, syncedBaseSize }) {
-  if (localList.length === 0 && localTombs.size === 0 && syncedBaseSize > 0) return true;
-  return cloudList.length === 0 && cloudTombs.size === 0 && syncedBaseSize > 1;
+function tombstonesChanged(a, b) {
+  if (a.size !== b.size) return true;
+  for (const [k, v] of a) if (b.get(k) !== v) return true;
+  return false;
+}
+
+function isEmptyCloudSnapshot({ cloudList, cloudTombs, syncedBaseSize, source }) {
+  return (
+    source === "cloud" && cloudList.length === 0 && cloudTombs.size === 0 && syncedBaseSize >= 1
+  );
+}
+
+async function loadCloudSnapshot({
+  cloud,
+  ttlMs,
+  nowMs,
+  expireOld,
+  syncedBaseSize,
+  source,
+  isActive,
+}) {
+  let cloudList = await cloud.list();
+  if (!isActive()) return null;
+  let indexed = indexCloudDocs(cloudList, { ttlMs, nowMs, expireOld });
+  if (isEmptyCloudSnapshot({ cloudList, cloudTombs: indexed.tombs, syncedBaseSize, source })) {
+    cloudList = await cloud.list();
+    if (!isActive()) return null;
+    indexed = indexCloudDocs(cloudList, { ttlMs, nowMs, expireOld });
+  }
+  return indexed;
 }
 
 export function createSyncEngine({
@@ -325,36 +327,31 @@ export function createSyncEngine({
       lastPruneMs = nowMs;
       tombstones.prune(tombstoneTtlMs, nowMs);
     }
-    const localList = await local.list();
+    let localList = await local.list();
     if (!active) return;
-    const cloudList = await cloud.list();
-    if (!active) return;
-
-    const {
-      live: clouds,
-      tombs: cloudTombs,
-      expiredIds,
-    } = indexCloud(cloudList, {
+    let localTombs = new Map(Object.entries(tombstones.read()));
+    const snapshot = await loadCloudSnapshot({
+      cloud,
       ttlMs: tombstoneTtlMs,
       nowMs,
       expireOld: shouldPrune,
+      syncedBaseSize: syncedBase.size,
+      source,
+      isActive,
     });
+    if (!snapshot) return;
+    const { live: clouds, tombs: cloudTombs, expiredIds } = snapshot;
     if (shouldPrune && expiredIds.length > 0 && cloud.removeMany) {
       await cloud.removeMany(expiredIds).catch(() => {});
       if (!active) return;
     }
-
-    const localTombs = new Map(Object.entries(tombstones.read()));
-    // Guard against transient empty reads mass-tombstoning cloud or wiping local bookmarks.
-    if (
-      isTransientEmptyRead({
-        localList,
-        cloudList,
-        localTombs,
-        cloudTombs,
-        syncedBaseSize: syncedBase.size,
-      })
-    ) {
+    const latestTombs = new Map(Object.entries(tombstones.read()));
+    if (tombstonesChanged(localTombs, latestTombs)) {
+      localList = await local.list();
+      if (!active) return;
+      localTombs = new Map(Object.entries(tombstones.read()));
+    }
+    if (localList.length === 0 && localTombs.size === 0 && syncedBase.size > 0) {
       return;
     }
 

@@ -718,4 +718,141 @@ describe("syncEngine (#409 phase 4 — tombstones and 3-way conflict resolution)
     expect(local.calls.create).toBe(createsBefore);
     engine2.stop();
   });
+
+  it("keys cloud tombstones and docs by Firestore doc id so mismatched payload uuid cannot target another bookmark", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    const tombstones = createMemoryTombstones();
+    local.items = [bm(36, { title: "Protected", updatedAt: daysAgo(5) })];
+    // Document stored under UUID(35) with a mismatched payload uuid pointing at UUID(36)
+    cloud.docs.set(UUID(35), {
+      uuid: UUID(36),
+      deleted: true,
+      deletedAt: daysAgo(1),
+      updatedAt: daysAgo(1),
+    });
+
+    const engine = createSyncEngine({ local, cloud, tombstones });
+    await engine.start();
+
+    expect(local.items.find((b) => b.uuid === UUID(36))).toMatchObject({ title: "Protected" });
+    expect(tombstones.read()[UUID(36)]).toBeUndefined();
+    expect(tombstones.read()[UUID(35)]).toEqual(expect.any(String));
+    engine.stop();
+  });
+
+  it("overwrites an invalid paired cloud document with the valid local bookmark and keeps syncing", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    local.items = [bm(37, { title: "Valid Local", updatedAt: daysAgo(3) })];
+    cloud.docs.set(UUID(37), {
+      ...bm(37),
+      title: "Corrupt Cloud",
+      url: "javascript:alert(1)",
+      updatedAt: daysAgo(1),
+    });
+
+    const engine = createSyncEngine({ local, cloud });
+    await engine.start();
+
+    expect(cloud.docs.get(UUID(37))).toMatchObject({
+      title: "Valid Local",
+      url: "https://b37.example/",
+    });
+
+    const node = local.items.find((b) => b.uuid === UUID(37));
+    await local.updateMany([{ id: node.id, title: "Edited Later", updatedAt: daysAgo(0) }]);
+    await settle();
+
+    expect(cloud.docs.get(UUID(37))).toMatchObject({ title: "Edited Later" });
+    engine.stop();
+  });
+
+  it("re-checks a transient empty cloud snapshot before removing a single synced local bookmark", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    local.items = [bm(38, { title: "Sole Bookmark" })];
+    cloud.docs.set(UUID(38), { ...bm(38), title: "Sole Bookmark" });
+
+    const engine = createSyncEngine({ local, cloud });
+    await engine.start();
+
+    const origList = cloud.list.bind(cloud);
+    let returnTransientEmptyOnce = true;
+    cloud.list = async () => {
+      if (returnTransientEmptyOnce) {
+        returnTransientEmptyOnce = false;
+        return [];
+      }
+      return origList();
+    };
+
+    // Trigger a cloud event whose first cloud.list() read returns [] transiently
+    await cloud.putMany([{ ...bm(38), title: "Sole Updated" }]);
+    await settle();
+
+    expect(local.items.find((b) => b.uuid === UUID(38))).toMatchObject({
+      title: "Sole Updated",
+    });
+    engine.stop();
+  });
+
+  it("does not drop a local deletion recorded while cloud.list() is awaiting", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    const tombstones = local.tombstones;
+    local.items = [bm(39, { title: "Delete Mid-Read", updatedAt: daysAgo(2) })];
+    cloud.docs.set(UUID(39), { ...bm(39), title: "Delete Mid-Read", updatedAt: daysAgo(2) });
+
+    let releaseCloud;
+    const gate = new Promise((resolve) => {
+      releaseCloud = resolve;
+    });
+    const realCloudList = cloud.list.bind(cloud);
+    cloud.list = async () => {
+      await gate;
+      return realCloudList();
+    };
+
+    const engine = createSyncEngine({ local, cloud, tombstones });
+    const startPromise = engine.start();
+    // Wait a tick so reconcileBoth has read local.list() and is awaiting cloud.list()
+    await settle();
+    const node = local.items.find((b) => b.uuid === UUID(39));
+    await local.removeMany([node.id]);
+    releaseCloud();
+    await startPromise;
+    await settle();
+
+    expect(local.items).toHaveLength(0);
+    expect(cloud.docs.get(UUID(39))).toMatchObject({ uuid: UUID(39), deleted: true });
+    expect(tombstones.read()[UUID(39)]).toEqual(expect.any(String));
+    engine.stop();
+  });
+
+  it("preserves a deleted bookmark restored with a post-tombstone timestamp even when cloud already holds its tombstone", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    const tombstones = local.tombstones;
+    const delTs = daysAgo(1);
+    tombstones.record([{ uuid: UUID(40), deletedAt: delTs }]);
+    cloud.docs.set(UUID(40), {
+      uuid: UUID(40),
+      deleted: true,
+      deletedAt: delTs,
+      updatedAt: delTs,
+    });
+
+    const engine = createSyncEngine({ local, cloud, tombstones });
+    await engine.start();
+
+    const restoredTs = new Date(Date.parse(delTs) + 1000).toISOString();
+    await local.create({ ...bm(40), title: "Undone", updatedAt: restoredTs });
+    await settle();
+
+    expect(local.items.find((b) => b.uuid === UUID(40))).toMatchObject({ title: "Undone" });
+    expect(cloud.docs.get(UUID(40))).toMatchObject({ title: "Undone" });
+    expect(cloud.docs.get(UUID(40)).deleted).toBeUndefined();
+    engine.stop();
+  });
 });

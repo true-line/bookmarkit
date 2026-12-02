@@ -19,6 +19,7 @@ export function createChromeBookmarksStore() {
   // echo used to cost a full recursive tree walk, making an N-item import O(N²).
   let mutationDepth = 0;
   let notifyTimer = null;
+  let rootCreatedWithoutData = false;
 
   const notify = async () => {
     if (notifyTimer) {
@@ -57,7 +58,7 @@ export function createChromeBookmarksStore() {
     }
   };
 
-  const ensureRootFolder = async () => {
+  const resolveRootFolder = async () => {
     const tree = await chrome.bookmarks.getTree();
     // #373: Chrome 134 marks special folders with folderType and, with account
     // bookmarks, may pair a local bar with an account-synced copy. Fresh
@@ -78,13 +79,15 @@ export function createChromeBookmarksStore() {
     const existing = (bar.children || []).find(
       (n) => n.title === ROOT_FOLDER_TITLE && n.url === undefined
     );
-    if (existing) return existing.id;
+    if (existing) return { id: existing.id, created: false };
     const created = await chrome.bookmarks.create({
       parentId: bar.id,
       title: ROOT_FOLDER_TITLE,
     });
-    return created.id;
+    return { id: created.id, created: true };
   };
+
+  const ensureRootFolder = async () => (await resolveRootFolder()).id;
 
   /**
    * Ensure a nested folder path exists under the root (e.g., "Work/Project A"),
@@ -143,7 +146,8 @@ export function createChromeBookmarksStore() {
    * a folder can empty the one above it.
    */
   const readCollection = async () => {
-    const rootId = await ensureRootFolder();
+    const { id: rootId, created } = await resolveRootFolder();
+    if (created) rootCreatedWithoutData = true;
     const bookmarks = [];
     const parentOf = new Map();
     // PERF-02: Parallelize sibling folder traversal using Promise.all at each level
@@ -161,6 +165,7 @@ export function createChromeBookmarksStore() {
       await Promise.all(folderPromises);
     };
     await traverse(rootId, []);
+    if (bookmarks.length > 0) rootCreatedWithoutData = false;
     return { bookmarks, parentOf };
   };
 
@@ -288,6 +293,9 @@ export function createChromeBookmarksStore() {
     async list() {
       return listUnderRoot();
     },
+    wasLastReadRootCreated() {
+      return rootCreatedWithoutData;
+    },
     /**
      * Reorder children under the bookmarkit root to match the provided orderedIds.
      * Any children not included in orderedIds will be appended after the provided order,
@@ -356,11 +364,13 @@ export function createChromeBookmarksStore() {
         const parentId = await ensureFolderPath(
           typeof bookmark.folderId === "string" ? bookmark.folderId : ""
         );
-        return chrome.bookmarks.create({
+        const created = await chrome.bookmarks.create({
           parentId,
           title: bookmark.title || bookmark.url,
           url: bookmark.url,
         });
+        rootCreatedWithoutData = false;
+        return created;
       });
       // Compute path by walking up to root (optional) or reuse provided path for performance
       const folderPath =
@@ -398,8 +408,18 @@ export function createChromeBookmarksStore() {
       await mutate(() => chrome.bookmarks.remove(id));
     },
     async removeMany(ids = []) {
-      // Delete in parallel; ignore per-item failures, then notify once
-      await mutate(() => removeQuietly(ids || []));
+      // Delete in parallel; return only the ids whose Chrome removal succeeded.
+      return mutate(async () => {
+        const results = await Promise.all(
+          (ids || []).map((id) =>
+            chrome.bookmarks
+              .remove(id)
+              .then(() => id)
+              .catch(() => null)
+          )
+        );
+        return results.filter(Boolean);
+      });
     },
     /**
      * #17: Replace the whole collection without a window in which it is gone.
@@ -428,6 +448,7 @@ export function createChromeBookmarksStore() {
           previous.map((b) => b.node.parentId),
           parentOf
         );
+        rootCreatedWithoutData = false;
         return created;
       });
     },
@@ -436,6 +457,7 @@ export function createChromeBookmarksStore() {
         const result = await createInFolders(bookmarks);
         // A folder opened for a bookmark that never landed is a shell too.
         if (result.failures.length > 0) await pruneFoldersCreatedBy(result.newFolders);
+        if (result.created.length > 0) rootCreatedWithoutData = false;
         return result;
       });
       // Adding is additive, so the bookmarks that did land are kept, but the

@@ -64,6 +64,12 @@ export const uuidOf = (bookmark) => {
   return isBookmarkUuid(bookmark?.id) ? bookmark.id : null;
 };
 
+export const cloudUuidOf = (doc) => {
+  if (isBookmarkUuid(doc?.id)) return doc.id;
+  if (doc?.id !== undefined && doc?.id !== null && doc?.id !== "") return null;
+  return isBookmarkUuid(doc?.uuid) ? doc.uuid : null;
+};
+
 export function parseTime(value) {
   if (typeof value !== "string" || !value) return 0;
   const ms = Date.parse(value);
@@ -95,6 +101,32 @@ export const makeCloudTombstone = (uuid, deletedAt) => ({
   deletedAt,
   updatedAt: deletedAt,
 });
+
+export function indexCloudDocs(list = [], { ttlMs, nowMs, expireOld = false } = {}) {
+  const live = new Map();
+  const tombs = new Map();
+  const expiredIds = [];
+  for (const doc of list || []) {
+    const uuid = cloudUuidOf(doc);
+    if (!uuid) continue;
+    if (!isCloudTombstone(doc)) {
+      live.set(uuid, doc);
+      continue;
+    }
+    const rawDel = tombstoneTimeOf(doc);
+    if (!parseTime(rawDel)) {
+      if (expireOld) expiredIds.push(uuid);
+      continue;
+    }
+    const delAt = clampIso(rawDel, nowMs);
+    if (expireOld && nowMs - parseTime(delAt) > ttlMs) {
+      expiredIds.push(uuid);
+    } else {
+      tombs.set(uuid, delAt);
+    }
+  }
+  return { live, tombs, expiredIds };
+}
 
 function sanitizeText(value, maxLen) {
   return typeof value === "string" ? value.slice(0, maxLen) : "";

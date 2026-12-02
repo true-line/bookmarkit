@@ -9,6 +9,7 @@ import {
   createLocalStorageSyncBase,
   createLocalStorageTombstones,
   pruneTombstones,
+  readTombstones,
   recordTombstones,
 } from "./syncTombstones.js";
 import { isBookmarkUuid, mintBookmarkUuid } from "../utils/bookmarkUuid.js";
@@ -72,7 +73,19 @@ function deleteMeta(id) {
   } catch {}
 }
 
-function buildMetaEntry(bookmark, node, now) {
+function resolveEntryUpdatedAt(bookmark, uuid, now, tombstonesMap) {
+  const raw = bookmark.updatedAt || now;
+  const tombTs = tombstonesMap?.[uuid];
+  if (!tombTs) return raw;
+  const tombMs = Date.parse(tombTs);
+  const rawMs = Date.parse(raw);
+  if (Number.isFinite(tombMs) && (!Number.isFinite(rawMs) || rawMs <= tombMs)) {
+    return new Date(Math.max(Date.now(), tombMs + 1)).toISOString();
+  }
+  return raw;
+}
+
+function buildMetaEntry(bookmark, node, now, tombstonesMap) {
   const uuid = isBookmarkUuid(bookmark.uuid) ? bookmark.uuid : mintBookmarkUuid();
   return {
     uuid,
@@ -85,7 +98,7 @@ function buildMetaEntry(bookmark, node, now) {
     lastOpenedAt: bookmark.lastOpenedAt || "",
     folderId: bookmark.folderId || "",
     createdAt: bookmark.createdAt || now,
-    updatedAt: bookmark.updatedAt || now,
+    updatedAt: resolveEntryUpdatedAt(bookmark, uuid, now, tombstonesMap),
   };
 }
 
@@ -156,6 +169,17 @@ async function writePatch(chromeStore, id, patch) {
   writeMeta(id, nextMeta);
 }
 
+function scanMetaIds() {
+  const ids = new Set();
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key?.startsWith(META_KEY_PREFIX)) {
+      ids.add(key.slice(META_KEY_PREFIX.length));
+    }
+  }
+  return ids;
+}
+
 function scanMetaEntries(validIds) {
   const metaMap = new Map();
   const orphanIds = [];
@@ -176,14 +200,23 @@ function scanMetaEntries(validIds) {
   return { metaMap, orphanIds };
 }
 
-function recordListOrphans(orphanIds, items, replacing) {
-  if (replacing || orphanIds.length === 0 || items.length === 0) return;
+function recordListOrphans(
+  orphanIds,
+  items,
+  { replacingCount, stale, rootCreated, earlyMetaIds } = {}
+) {
+  if (replacingCount > 0 || stale || orphanIds.length === 0) return;
+  if (items.length === 0 && rootCreated) return;
+  const confirmedOrphans = earlyMetaIds
+    ? orphanIds.filter((entry) => earlyMetaIds.has(entry.id))
+    : orphanIds;
+  if (confirmedOrphans.length === 0) return;
   const activeUuids = new Set(items.map((item) => item.uuid).filter(isBookmarkUuid));
-  const deletedUuids = orphanIds
+  const deletedUuids = confirmedOrphans
     .map((entry) => entry.uuid)
     .filter((uuid) => isBookmarkUuid(uuid) && !activeUuids.has(uuid));
   if (deletedUuids.length > 0) recordTombstones(deletedUuids);
-  orphanIds.forEach((entry) => deleteMeta(entry.id));
+  confirmedOrphans.forEach((entry) => deleteMeta(entry.id));
 }
 
 export function createLocalCompositeStore(options = {}) {
@@ -191,7 +224,8 @@ export function createLocalCompositeStore(options = {}) {
   let listeners = new Set();
   let notifyTimer = null;
   let unsubChromeStore = null;
-  let replacing = false;
+  let replacingCount = 0;
+  let writeSeq = 0;
 
   // PERF-03: Debounce notify to prevent cascading list() calls on rapid Chrome bookmark events
   const notify = () => {
@@ -201,6 +235,15 @@ export function createLocalCompositeStore(options = {}) {
       const all = await api.list();
       listeners.forEach((cb) => cb(all));
     }, 50);
+  };
+
+  const withWrite = async (fn) => {
+    writeSeq += 1;
+    try {
+      return await fn();
+    } finally {
+      writeSeq += 1;
+    }
   };
 
   const api = {
@@ -215,7 +258,13 @@ export function createLocalCompositeStore(options = {}) {
       await notify();
     },
     async list() {
+      const startSeq = writeSeq;
+      // Capture meta keys before reading Chrome so entries created concurrently
+      // from another extension surface (e.g., popup) cannot be treated as orphans.
+      const earlyMetaIds = scanMetaIds();
       const base = await chromeStore.list();
+      const rootCreated = Boolean(chromeStore.wasLastReadRootCreated?.());
+      const stale = startSeq !== writeSeq;
       const { metaMap, orphanIds } = scanMetaEntries(new Set(base.map((n) => n.id)));
       const items = base.map((node) => {
         const meta = metaMap.get(node.id) ?? {};
@@ -225,7 +274,7 @@ export function createLocalCompositeStore(options = {}) {
         }
         return mergeNodeWithMeta(node, meta);
       });
-      recordListOrphans(orphanIds, items, replacing);
+      recordListOrphans(orphanIds, items, { replacingCount, stale, rootCreated, earlyMetaIds });
       return items;
     },
     /**
@@ -266,83 +315,106 @@ export function createLocalCompositeStore(options = {}) {
       chromeStore.teardown?.();
     },
     async create(bookmark) {
-      // Create in chrome first (title/url only supported)
-      const node = await chromeStore.create({
-        title: bookmark.title,
-        url: bookmark.url,
-        folderId: bookmark.folderId,
+      const result = await withWrite(async () => {
+        const tombstonesMap = readTombstones();
+        const node = await chromeStore.create({
+          title: bookmark.title,
+          url: bookmark.url,
+          folderId: bookmark.folderId,
+        });
+        const meta = buildMetaEntry(bookmark, node, new Date().toISOString(), tombstonesMap);
+        writeMeta(node.id, meta);
+        clearTombstones([meta.uuid]);
+        return mergeNodeWithMeta(node);
       });
-      const meta = buildMetaEntry(bookmark, node, new Date().toISOString());
-      writeMeta(node.id, meta);
-      clearTombstones([meta.uuid]);
       await notify();
-      return mergeNodeWithMeta(node);
+      return result;
     },
     async update(id, patch) {
-      await writePatch(chromeStore, id, patch);
+      await withWrite(() => writePatch(chromeStore, id, patch));
       await notify();
     },
     // #54: The same write per bookmark, then one notification for the batch.
     async updateMany(patches = []) {
-      for (const { id, ...patch } of patches || []) {
-        await writePatch(chromeStore, id, patch);
-      }
+      await withWrite(async () => {
+        for (const { id, ...patch } of patches || []) await writePatch(chromeStore, id, patch);
+      });
       await notify();
     },
     async remove(id) {
-      const removedUuid = readMeta(id).uuid;
-      await chromeStore.remove(id);
-      if (isBookmarkUuid(removedUuid)) recordTombstones([removedUuid]);
-      deleteMeta(id);
+      await withWrite(async () => {
+        const removedUuid = readMeta(id).uuid;
+        await chromeStore.remove(id);
+        if (isBookmarkUuid(removedUuid)) recordTombstones([removedUuid]);
+        deleteMeta(id);
+      });
       await notify();
     },
     async removeMany(ids = []) {
-      const removedUuids = ids.map((id) => readMeta(id).uuid).filter(isBookmarkUuid);
-      if (typeof chromeStore.removeMany === "function") {
-        await chromeStore.removeMany(ids);
-      } else {
-        for (const id of ids) {
-          await chromeStore.remove(id).catch(() => {});
+      await withWrite(async () => {
+        const targetIds = ids || [];
+        const uuidById = new Map(targetIds.map((id) => [id, readMeta(id).uuid]));
+        let removedIds = [];
+        if (typeof chromeStore.removeMany === "function") {
+          const result = await chromeStore.removeMany(targetIds);
+          removedIds = Array.isArray(result) ? result : targetIds;
+        } else {
+          for (const id of targetIds) {
+            try {
+              await chromeStore.remove(id);
+              removedIds.push(id);
+            } catch {
+              /* preserve metadata for failed removals */
+            }
+          }
         }
-      }
-      if (removedUuids.length > 0) recordTombstones(removedUuids);
-      ids.forEach(deleteMeta);
+        const removedUuids = removedIds.map((id) => uuidById.get(id)).filter(isBookmarkUuid);
+        if (removedUuids.length > 0) recordTombstones(removedUuids);
+        removedIds.forEach(deleteMeta);
+      });
       await notify();
     },
     async bulkReplace(bookmarks) {
-      replacing = true;
+      replacingCount += 1;
       try {
-        const createdNodes = await chromeStore.bulkReplace(bookmarks);
-        const now = new Date().toISOString();
-        const validIds = new Set();
-        const keptUuids = new Set();
-        for (let i = 0; i < bookmarks.length; i++) {
-          const node = createdNodes?.[i];
-          if (!node) continue;
-          validIds.add(node.id);
-          const meta = buildMetaEntry(bookmarks[i], node, now);
-          keptUuids.add(meta.uuid);
-          writeMeta(node.id, meta);
-        }
-        clearTombstones([...keptUuids]);
-        pruneOrphanMeta(validIds, keptUuids);
+        await withWrite(async () => {
+          const tombstonesMap = readTombstones();
+          const createdNodes = await chromeStore.bulkReplace(bookmarks);
+          const now = new Date().toISOString();
+          const validIds = new Set();
+          const keptUuids = new Set();
+          for (let i = 0; i < bookmarks.length; i++) {
+            const node = createdNodes?.[i];
+            if (!node) continue;
+            validIds.add(node.id);
+            const meta = buildMetaEntry(bookmarks[i], node, now, tombstonesMap);
+            keptUuids.add(meta.uuid);
+            writeMeta(node.id, meta);
+          }
+          clearTombstones([...keptUuids]);
+          pruneOrphanMeta(validIds, keptUuids);
+        });
       } finally {
-        replacing = false;
+        replacingCount = Math.max(0, replacingCount - 1);
       }
       await notify();
     },
     async bulkAdd(bookmarks) {
-      const createdNodes = await chromeStore.bulkAdd(bookmarks);
-      const now = new Date().toISOString();
-      const addedUuids = [];
-      for (let i = 0; i < bookmarks.length; i++) {
-        const node = createdNodes[i];
-        if (!node) continue;
-        const meta = buildMetaEntry(bookmarks[i], node, now);
-        addedUuids.push(meta.uuid);
-        writeMeta(node.id, meta);
-      }
-      clearTombstones(addedUuids);
+      const createdNodes = await withWrite(async () => {
+        const tombstonesMap = readTombstones();
+        const nodes = await chromeStore.bulkAdd(bookmarks);
+        const now = new Date().toISOString();
+        const addedUuids = [];
+        for (let i = 0; i < bookmarks.length; i++) {
+          const node = nodes[i];
+          if (!node) continue;
+          const meta = buildMetaEntry(bookmarks[i], node, now, tombstonesMap);
+          addedUuids.push(meta.uuid);
+          writeMeta(node.id, meta);
+        }
+        clearTombstones(addedUuids);
+        return nodes;
+      });
       await notify();
       return createdNodes.map((node) => mergeNodeWithMeta(node));
     },
