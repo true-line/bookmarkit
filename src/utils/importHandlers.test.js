@@ -12,7 +12,7 @@ function makeDeps(overrides = {}) {
     showMessage: vi.fn(),
     onComplete: vi.fn(),
     clearLastAction: vi.fn(),
-    t: getMessages("en"),
+    t: getMessages(),
     ...overrides,
   };
 }
@@ -99,6 +99,7 @@ describe("importHandlers replace-all empty guard (#412)", () => {
     expect(jsonDeps.saveAllBookmarks).toHaveBeenCalledWith([
       expect.objectContaining({ url: "https://fresh.example" }),
     ]);
+    expect(jsonDeps.onComplete).toHaveBeenCalledTimes(1);
 
     const htmlDeps = makeDeps();
     const html =
@@ -108,5 +109,64 @@ describe("importHandlers replace-all empty guard (#412)", () => {
     expect(htmlDeps.saveAllBookmarks).toHaveBeenCalledWith([
       expect.objectContaining({ title: "A", url: "https://a.example" }),
     ]);
+    expect(htmlDeps.onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the import flow open when persistence rejects on JSON or HTML import", async () => {
+    const writeErr = new Error("Storage quota exceeded");
+
+    const jsonReplaceDeps = makeDeps({
+      saveAllBookmarks: vi.fn().mockRejectedValue(writeErr),
+    });
+    await expect(
+      executeJsonImport({
+        ...jsonReplaceDeps,
+        arr: [{ title: "Fresh", url: "https://fresh.example" }],
+        replaceAll: true,
+      })
+    ).rejects.toThrow("Storage quota exceeded");
+    expect(jsonReplaceDeps.onComplete).not.toHaveBeenCalled();
+    expect(jsonReplaceDeps.clearLastAction).not.toHaveBeenCalled();
+
+    const jsonAppendDeps = makeDeps({
+      appendBookmarks: vi.fn().mockRejectedValue(writeErr),
+    });
+    await expect(
+      executeJsonImport({
+        ...jsonAppendDeps,
+        arr: [{ title: "Fresh", url: "https://fresh.example" }],
+        replaceAll: false,
+      })
+    ).rejects.toThrow("Storage quota exceeded");
+    expect(jsonAppendDeps.onComplete).not.toHaveBeenCalled();
+
+    const htmlReplaceDeps = makeDeps({
+      saveAllBookmarks: vi.fn().mockRejectedValue(writeErr),
+    });
+    const html =
+      '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF="https://a.example">A</A></DL>';
+    await expect(executeHtmlImport({ ...htmlReplaceDeps, html, replaceAll: true })).rejects.toThrow(
+      "Storage quota exceeded"
+    );
+    expect(htmlReplaceDeps.onComplete).not.toHaveBeenCalled();
+    expect(htmlReplaceDeps.showMessage).not.toHaveBeenCalled();
+
+    const htmlAppendDeps = makeDeps({
+      appendBookmarks: vi.fn().mockRejectedValue(writeErr),
+    });
+    await expect(executeHtmlImport({ ...htmlAppendDeps, html, replaceAll: false })).rejects.toThrow(
+      "Storage quota exceeded"
+    );
+    expect(htmlAppendDeps.onComplete).not.toHaveBeenCalled();
+    expect(htmlAppendDeps.showMessage).not.toHaveBeenCalled();
+  });
+
+  it("closes and reports htmlParseFailed when HTML parsing throws", async () => {
+    const deps = makeDeps();
+    const res = await executeHtmlImport({ ...deps, html: Object.create(null), replaceAll: true });
+    expect(res).toMatchObject({ refused: false, importedCount: 0 });
+    expect(deps.showMessage).toHaveBeenCalledWith("Failed to parse HTML bookmarks.", "error");
+    expect(deps.onComplete).toHaveBeenCalledTimes(1);
+    expect(deps.saveAllBookmarks).not.toHaveBeenCalled();
   });
 });

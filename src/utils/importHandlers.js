@@ -99,22 +99,20 @@ export async function executeJsonImport({
 }) {
   // #25 / #11: Validate at the store-facing edge so only safe http(s) URLs survive.
   const { bookmarks: safeBookmarks } = readImportedBookmarks(arr);
-  try {
-    return await persistImportBatch({
-      safeBookmarks,
-      bookmarks,
-      replaceAll,
-      skipExisting,
-      saveAllBookmarks,
-      appendBookmarks,
-      showMessage,
-      clearLastAction,
-      emptyMessage: t("app.noBookmarksInData"),
-      t,
-    });
-  } finally {
-    onComplete?.();
-  }
+  const result = await persistImportBatch({
+    safeBookmarks,
+    bookmarks,
+    replaceAll,
+    skipExisting,
+    saveAllBookmarks,
+    appendBookmarks,
+    showMessage,
+    clearLastAction,
+    emptyMessage: t("app.noBookmarksInData"),
+    t,
+  });
+  onComplete?.();
+  return result;
 }
 
 /**
@@ -134,27 +132,30 @@ export async function executeHtmlImport({
   clearLastAction,
   t,
 }) {
+  let importedBookmarks;
   try {
-    const importedBookmarks = parseNetscapeHtml(html);
-    // #11: only import links with a safe http(s) URL.
-    const safeBookmarks = importedBookmarks.filter((b) => isSafeHttpUrl(b.url));
-    return await persistImportBatch({
-      safeBookmarks,
-      bookmarks,
-      replaceAll,
-      skipExisting,
-      saveAllBookmarks,
-      appendBookmarks,
-      showMessage,
-      clearLastAction,
-      emptyMessage: t("app.noBookmarksInHtml"),
-      t,
-    });
+    importedBookmarks = parseNetscapeHtml(html);
   } catch (e) {
     console.error("Error parsing HTML bookmarks:", e);
     showMessage?.(t("app.htmlParseFailed"), "error");
-    return { refused: false, importedCount: 0, skippedCount: 0, error: e };
-  } finally {
     onComplete?.();
+    return { refused: false, importedCount: 0, skippedCount: 0, error: e };
   }
+
+  // #11: only import links with a safe http(s) URL.
+  const safeBookmarks = importedBookmarks.filter((b) => isSafeHttpUrl(b.url));
+  const result = await persistImportBatch({
+    safeBookmarks,
+    bookmarks,
+    replaceAll,
+    skipExisting,
+    saveAllBookmarks,
+    appendBookmarks,
+    showMessage,
+    clearLastAction,
+    emptyMessage: t("app.noBookmarksInHtml"),
+    t,
+  });
+  onComplete?.();
+  return result;
 }
