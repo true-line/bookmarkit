@@ -157,3 +157,33 @@ export const ActiveFilterProjection = {
     error: false,
   },
 };
+
+export const LongScrollableTraceAndTokens = {
+  args: {
+    running: false,
+    agentName: "Assistant",
+    sessionUsage: { inputTokens: 3200, outputTokens: 640, totalTokens: 3840 },
+    steps: [
+      {
+        action: "searchAnyBookmarks",
+        parameters: { terms: ["music", "concert", "guitar", "piano"] },
+      },
+    ],
+    run: {
+      query: "show me all music related bookmarks",
+      agentId: "assistant",
+      text: "Filtered your shelf to 6 music, concert, and instrument bookmarks.",
+      usage: { inputTokens: 1120, outputTokens: 210, totalTokens: 1330 },
+      steps: Array.from({ length: 18 }, (_, i) => ({
+        stepIndex: i,
+        toolName: i < 17 ? "bookmarks_search" : "view_set_agent_filter",
+        args: { anyQueries: ["music", "concert", "guitar"] },
+        status: "ok",
+        result: okResult(i < 17 ? { total: i + 1 } : { matchedCount: 6 }),
+      })),
+      error: null,
+      partial: false,
+      aborted: false,
+    },
+  },
+};

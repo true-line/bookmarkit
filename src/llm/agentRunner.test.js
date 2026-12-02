@@ -240,7 +240,15 @@ describe("agentRunner multi-step tool loop (#398)", () => {
       executeTool: vi.fn(),
       signal: abortController.signal,
     });
-    expect(preAborted).toEqual({ text: "", steps: [], aborted: true, fallbackUsed: false });
+    expect(preAborted).toEqual({
+      text: "",
+      steps: [],
+      aborted: true,
+      fallbackUsed: false,
+      usage: null,
+      stepLimitReached: false,
+      progressNotes: [],
+    });
     expect(vendor.generateText).not.toHaveBeenCalled();
 
     const midController = new AbortController();
@@ -259,7 +267,53 @@ describe("agentRunner multi-step tool loop (#398)", () => {
       executeTool: vi.fn(),
       signal: midController.signal,
     });
-    expect(midAborted).toEqual({ text: "", steps: [], aborted: true, fallbackUsed: false });
+    expect(midAborted).toEqual({
+      text: "",
+      steps: [],
+      aborted: true,
+      fallbackUsed: false,
+      usage: null,
+      stepLimitReached: false,
+      progressNotes: [],
+    });
+  });
+
+  it("streams step prose and usage via onStepFinish and detects maxSteps exhaustion (#435)", async () => {
+    const progressUpdates = [];
+    const vendor = makeFakeVendor(async ({ onStepFinish }) => {
+      onStepFinish({ text: "Searching concerts…", usage: { inputTokens: 120, outputTokens: 20 } });
+      onStepFinish({ text: "", usage: { inputTokens: 100, outputTokens: 15 } });
+      return {
+        text: "",
+        totalUsage: { inputTokens: 220, outputTokens: 35, totalTokens: 255 },
+        steps: [
+          { toolCalls: [{ toolName: "bookmarks_search" }] },
+          { toolCalls: [{ toolName: "bookmarks_search" }] },
+        ],
+      };
+    });
+
+    const limited = await runAgentLoop({
+      vendor,
+      model: { id: "m" },
+      system: "sys",
+      prompt: "show music",
+      tools: SAMPLE_TOOLS,
+      executeTool: vi.fn(async () => okResult({})),
+      maxSteps: 2,
+      onProgress: (p) => progressUpdates.push(p),
+    });
+
+    expect(progressUpdates).toEqual([
+      {
+        text: "Searching concerts…",
+        usage: { inputTokens: 120, outputTokens: 20, totalTokens: 140 },
+      },
+      { text: "", usage: { inputTokens: 220, outputTokens: 35, totalTokens: 255 } },
+    ]);
+    expect(limited.usage).toEqual({ inputTokens: 220, outputTokens: 35, totalTokens: 255 });
+    expect(limited.stepLimitReached).toBe(true);
+    expect(limited.progressNotes).toEqual(["Searching concerts…"]);
   });
 });
 

@@ -161,4 +161,57 @@ describe("AgentPlan (#255, #399)", () => {
     expect(screen.getByRole("status")).toHaveClass("ui-agent-plan--error");
     expect(screen.getByRole("status")).toHaveTextContent("Agent Action: Search failed");
   });
+
+  it("renders live prose, token usage pills, step details, and stepLimitReached note (#435)", () => {
+    const { rerender } = render(
+      <AgentPlan
+        running
+        agentName="Assistant"
+        run={{
+          progressText: "Filtering music and concert bookmarks…",
+          usage: { inputTokens: 300, outputTokens: 45, totalTokens: 345 },
+          steps: [],
+        }}
+      />
+    );
+
+    expect(screen.getByText("Filtering music and concert bookmarks…")).toBeInTheDocument();
+    expect(screen.getByText("345 tokens")).toHaveAttribute("title", "300 in · 45 out");
+
+    rerender(
+      <AgentPlan
+        agentName="Assistant"
+        sessionUsage={{ inputTokens: 1000, outputTokens: 200, totalTokens: 1200 }}
+        steps={[{ action: "matchIds", parameters: { ids: ["1", "2"], label: "Music" } }]}
+        run={{
+          text: "",
+          progressNotes: ["Applied music topic filter."],
+          stepLimitReached: true,
+          usage: { inputTokens: 400, outputTokens: 100, totalTokens: 500 },
+          steps: [
+            {
+              stepIndex: 0,
+              toolName: "view_set_agent_filter",
+              args: { ids: ["1", "2"], label: "Music" },
+              status: "ok",
+              result: okResult({ matchedCount: 2 }),
+            },
+          ],
+          error: null,
+          aborted: false,
+          partial: false,
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Reached the tool step limit before finishing/)).toBeInTheDocument();
+    expect(screen.getByText("Applied music topic filter.")).toBeInTheDocument();
+    expect(screen.getByText("500 tokens · Session: 1,200")).toHaveAttribute(
+      "title",
+      "400 in · 100 out · Session total: 1,200"
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /1 step/i }));
+    expect(screen.getByText('"Music" · 2 shown')).toBeInTheDocument();
+  });
 });

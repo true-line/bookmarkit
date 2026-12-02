@@ -1301,6 +1301,7 @@ const BookmarkApp = () => {
   const {
     isProcessing: agentRunning,
     lastRun: agentLastRun,
+    sessionUsage: agentSessionUsage,
     run: runAgent,
     cancel: cancelAgent,
   } = useAgentEngine({
@@ -1765,9 +1766,9 @@ const BookmarkApp = () => {
                   signIn={signIn}
                   onOpenSync={() => setWizardOpen(true)}
                 />
-                {/* Agent status, reply, step trace, and active filter projection (#399) */}
+                {/* Agent status, reply, step trace, and active filter projection (#399, #435) */}
                 {(lastAction || agentRunning || visibleAgentRun) && (
-                  <div className="mb-4">
+                  <div className="mb-4 shrink-0">
                     <AgentPlan
                       steps={lastAction}
                       error={Boolean(
@@ -1781,6 +1782,7 @@ const BookmarkApp = () => {
                           : activeAgent.name
                       }
                       run={visibleAgentRun}
+                      sessionUsage={agentSessionUsage}
                       onCancel={cancelAgent}
                       onDismissRun={() => setDismissedAgentRun(agentLastRun)}
                       onClearFilter={lastAction ? resetSearch : undefined}

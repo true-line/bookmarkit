@@ -53,6 +53,7 @@ const Probe = ({
       <span data-testid="processing">{engine.isProcessing ? "working" : "idle"}</span>
       <span data-testid="agent-id">{engine.activeAgentId}</span>
       <span data-testid="last-run">{JSON.stringify(engine.lastRun)}</span>
+      <span data-testid="session-usage">{JSON.stringify(engine.sessionUsage)}</span>
     </div>
   );
 };
@@ -438,5 +439,65 @@ describe("useAgentEngine (#398)", () => {
       if (previousProvider === undefined) delete globalThis.__llm_provider__;
       else globalThis.__llm_provider__ = previousProvider;
     }
+  });
+
+  it("tracks live progress notes, cumulative sessionUsage, and emits completion or stepLimit notices (#435)", async () => {
+    const showMessage = vi.fn();
+    const controller = makeMockController();
+    runAgentMock
+      .mockImplementationOnce(async ({ onProgress }) => {
+        onProgress({
+          text: "Scanning music keywords…",
+          usage: { inputTokens: 100, outputTokens: 25, totalTokens: 125 },
+        });
+        return {
+          text: "Filtered 4 music bookmarks.",
+          steps: [
+            {
+              stepIndex: 0,
+              toolName: "view_set_agent_filter",
+              status: "ok",
+              result: okResult({ matchedCount: 4 }),
+            },
+          ],
+          usage: { inputTokens: 150, outputTokens: 40, totalTokens: 190 },
+          stepLimitReached: false,
+          progressNotes: ["Scanning music keywords…"],
+          aborted: false,
+          fallbackUsed: false,
+        };
+      })
+      .mockImplementationOnce(async () => ({
+        text: "",
+        steps: [{ stepIndex: 0, toolName: "bookmarks_search", status: "ok", result: okResult({}) }],
+        usage: { inputTokens: 200, outputTokens: 50, totalTokens: 250 },
+        stepLimitReached: true,
+        progressNotes: ["Checked concerts."],
+        aborted: false,
+        fallbackUsed: false,
+      }));
+
+    render(<Probe controller={controller} showMessage={showMessage} />);
+    await act(async () => engine.run("show music bookmarks"));
+
+    expect(showMessage).toHaveBeenCalledWith("Filtered 4 music bookmarks.", "info");
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent)).toEqual({
+      inputTokens: 150,
+      outputTokens: 40,
+      totalTokens: 190,
+    });
+
+    laterThanRateLimit();
+    await act(async () => engine.run("second query"));
+
+    expect(showMessage).toHaveBeenLastCalledWith(
+      expect.stringMatching(/step limit before replying/i),
+      "info"
+    );
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent)).toEqual({
+      inputTokens: 350,
+      outputTokens: 90,
+      totalTokens: 440,
+    });
   });
 });

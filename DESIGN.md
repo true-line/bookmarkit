@@ -37,20 +37,20 @@ shown and which dialog is open, and wires the pieces together. It does not
 implement them. Each concern with its own rules lives in a hook that can be read
 and tested without a UI:
 
-| Hook                      | Owns                                                                                                              |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `useBookmarkStore`        | The active store, the bookmark list, every write path, and the inverse each write records.                        |
-| `useLLMSettings`          | Which provider is in use, its options, and the passphrase lock protecting the API key at rest.                    |
-| `useAgentConfig`          | Local-only persisted built-in/custom agent profiles and WebMCP toolset/policy settings, sanitized on read.        |
-| `useAgentEngine`          | Multi-step agent run lifecycle: profile resolution, rate limiting, cancellation, tool execution, fallback/errors. |
-| `useBookmarkSelection`    | Which bookmarks are selected, and the pointer and key gestures that change that.                                  |
-| `useKeyboardShortcuts`    | App-level shortcuts, suspended while a dialog is open.                                                            |
-| `useLinkSweep`            | The dead-link sweep: which links to check next, how fast, and where the answers go.                               |
-| `usePageMetadata`         | What the page at a URL says about itself, fetched once per URL.                                                   |
-| `useSmartViews`           | Saved views: reading them from storage, and writing the list back.                                                |
-| `useUndoHistory`          | The undo stack and the toast offering its newest entry.                                                           |
-| `useAppController`        | Stable ref-backed command/read facade bridging app state and hooks to the canonical tool registry (`src/tools/`). |
-| `useTheme`, `useDebounce` | Theme selection; debounced values.                                                                                |
+| Hook                      | Owns                                                                                                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useBookmarkStore`        | The active store, the bookmark list, every write path, and the inverse each write records.                                                      |
+| `useLLMSettings`          | Which provider is in use, its options, and the passphrase lock protecting the API key at rest.                                                  |
+| `useAgentConfig`          | Local-only persisted built-in/custom agent profiles and WebMCP toolset/policy settings, sanitized on read.                                      |
+| `useAgentEngine`          | Multi-step agent run lifecycle: profile resolution, rate limiting, cancellation, tool execution, live progress/token tracking, fallback/errors. |
+| `useBookmarkSelection`    | Which bookmarks are selected, and the pointer and key gestures that change that.                                                                |
+| `useKeyboardShortcuts`    | App-level shortcuts, suspended while a dialog is open.                                                                                          |
+| `useLinkSweep`            | The dead-link sweep: which links to check next, how fast, and where the answers go.                                                             |
+| `usePageMetadata`         | What the page at a URL says about itself, fetched once per URL.                                                                                 |
+| `useSmartViews`           | Saved views: reading them from storage, and writing the list back.                                                                              |
+| `useUndoHistory`          | The undo stack and the toast offering its newest entry.                                                                                         |
+| `useAppController`        | Stable ref-backed command/read facade bridging app state and hooks to the canonical tool registry (`src/tools/`).                               |
+| `useTheme`, `useDebounce` | Theme selection; debounced values.                                                                                                              |
 
 The dividing line is worth stating, because it is what keeps the orchestration
 from creeping back: a hook owns a rule, the component owns the consequences.
