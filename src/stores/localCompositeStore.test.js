@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { installFakeChromeBookmarks } from "../test/fakeChromeBookmarks.js";
 import { createLocalCompositeStore, orphanMetaKeys } from "./localCompositeStore.js";
+import { readTombstones } from "./syncTombstones.js";
 import { isBookmarkUuid, mintBookmarkUuid } from "../utils/bookmarkUuid.js";
 
 describe("orphanMetaKeys (#16)", () => {
@@ -166,5 +167,89 @@ describe("per-bookmark uuid (#409)", () => {
     const listed = (await store.list()).find((b) => b.id === created.id);
     expect(listed.urlStatus).toBe("invalid");
     expect(listed.urlStatusReason).toBe("http:404");
+  });
+});
+
+describe("deletion tombstones (#409 phase 4)", () => {
+  beforeEach(() => {
+    installFakeChromeBookmarks();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    delete globalThis.chrome;
+    localStorage.clear();
+  });
+
+  it("records tombstones on remove and removeMany and clears on restore with same uuid", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const a = await store.create({ title: "A", url: "https://a.example" });
+    const b = await store.create({ title: "B", url: "https://b.example" });
+    const c = await store.create({ title: "C", url: "https://c.example" });
+
+    await store.remove(a.id);
+    expect(readTombstones()[a.uuid]).toEqual(expect.any(String));
+
+    await store.removeMany([b.id, c.id]);
+    const all = readTombstones();
+    expect(all[b.uuid]).toEqual(expect.any(String));
+    expect(all[c.uuid]).toEqual(expect.any(String));
+
+    // Undo / restore reuses the same uuid and clears its tombstone.
+    await store.create({ title: "A", url: "https://a.example", uuid: a.uuid });
+    expect(readTombstones()[a.uuid]).toBeUndefined();
+    expect(readTombstones()[b.uuid]).toEqual(expect.any(String));
+  });
+
+  it("records tombstones for replaced-out uuids on bulkReplace and clears kept/bulkAdded uuids", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const kept = await store.create({ title: "Kept", url: "https://kept.example" });
+    const dropped = await store.create({ title: "Dropped", url: "https://dropped.example" });
+
+    await store.bulkReplace([{ title: "Kept", url: "https://kept.example", uuid: kept.uuid }]);
+
+    const tombs = readTombstones();
+    expect(tombs[dropped.uuid]).toEqual(expect.any(String));
+    expect(tombs[kept.uuid]).toBeUndefined();
+
+    // Restoring dropped via bulkAdd clears its tombstone
+    await store.bulkAdd([{ title: "Dropped", url: "https://dropped.example", uuid: dropped.uuid }]);
+    expect(readTombstones()[dropped.uuid]).toBeUndefined();
+  });
+
+  it("records a tombstone in list() when a bookmark was deleted directly in Chrome", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const kept = await store.create({ title: "Kept", url: "https://kept.example" });
+    const item = await store.create({ title: "Chrome Deleted", url: "https://chrome-del.example" });
+
+    // Direct Chrome deletion outside BookmarkIt leaves orphaned bm_meta:<id>
+    await globalThis.chrome.bookmarks.remove(item.id);
+    const listed = await store.list();
+
+    expect(listed.map((b) => b.uuid)).toEqual([kept.uuid]);
+    expect(readTombstones()[item.uuid]).toEqual(expect.any(String));
+    expect(localStorage.getItem(`bm_meta:${item.id}`)).toBeNull();
+  });
+
+  it("skips mass orphan tombstoning when Chrome transiently returns an empty list", async () => {
+    const store = createLocalCompositeStore();
+    await store.init();
+    const a = await store.create({ title: "A", url: "https://a.example" });
+    const b = await store.create({ title: "B", url: "https://b.example" });
+    const originalGetTree = globalThis.chrome.bookmarks.getTree;
+    globalThis.chrome.bookmarks.getTree = async () => [
+      { id: "0", title: "", children: [{ id: "1", title: "Bookmarks bar", children: [] }] },
+    ];
+    try {
+      await store.list();
+      expect(readTombstones()).toEqual({});
+      expect(localStorage.getItem(`bm_meta:${a.id}`)).not.toBeNull();
+      expect(localStorage.getItem(`bm_meta:${b.id}`)).not.toBeNull();
+    } finally {
+      globalThis.chrome.bookmarks.getTree = originalGetTree;
+    }
   });
 });

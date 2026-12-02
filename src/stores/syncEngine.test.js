@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 
 import { createSyncEngine } from "./syncEngine.js";
+import { createMemorySyncBase, createMemoryTombstones } from "./syncTombstones.js";
 
 const UUID = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -25,7 +26,7 @@ const bm = (n, overrides = {}) => ({
 // carry the full list, updates honor an explicit updatedAt (the sync engine's
 // applies must land with the moment the change happened), and creates preserve
 // the uuid and timestamps the caller passes.
-const localStore = () => {
+const localStore = (tombstones = createMemoryTombstones()) => {
   let seq = 0;
   let items = [];
   const listeners = new Set();
@@ -37,6 +38,7 @@ const localStore = () => {
   };
   return {
     calls,
+    tombstones,
     set items(list) {
       // Seeded bookmarks arrive without device ids, like raw chrome nodes.
       items = list.map((b) => ({ id: `local-${++seq}`, ...b }));
@@ -55,6 +57,7 @@ const localStore = () => {
       calls.create += 1;
       const node = { ...bookmark, id: `local-${++seq}` };
       items.push(node);
+      if (node.uuid) tombstones.clear([node.uuid]);
       notify();
       return { ...node };
     },
@@ -68,6 +71,8 @@ const localStore = () => {
     },
     async removeMany(ids) {
       calls.removeMany += 1;
+      const removedUuids = items.filter((b) => ids.includes(b.id) && b.uuid).map((b) => b.uuid);
+      if (removedUuids.length > 0) tombstones.record(removedUuids);
       items = items.filter((b) => !ids.includes(b.id));
       notify();
     },
@@ -212,32 +217,40 @@ describe("syncEngine (#409 phase 2)", () => {
     expect(local.calls.create).toBe(creates + 1);
   });
 
-  it("propagates a local deletion up, without resurrecting it", async () => {
+  it("propagates a local deletion up as a tombstone, without resurrecting it", async () => {
     local.items = [bm(8)];
     cloud.docs.set(UUID(8), { ...bm(8) });
     await start();
+    const puts = cloud.calls.putMany;
 
     const node = local.items.find((b) => b.uuid === UUID(8));
     await local.removeMany([node.id]);
     await settle();
 
-    expect(cloud.docs.has(UUID(8))).toBe(false);
+    expect(cloud.docs.get(UUID(8))).toMatchObject({
+      uuid: UUID(8),
+      deleted: true,
+      deletedAt: expect.any(String),
+    });
+    expect(local.items.some((b) => b.uuid === UUID(8))).toBe(false);
     expect(local.calls.removeMany).toBe(1);
+    expect(cloud.calls.putMany).toBe(puts + 1);
   });
 
-  it("propagates a remote deletion down, without re-deleting up", async () => {
+  it("propagates a remote hard-delete down without echoing back up", async () => {
     local.items = [bm(9)];
     cloud.docs.set(UUID(9), { ...bm(9) });
     await start();
     const cloudRemoves = cloud.calls.removeMany;
+    const puts = cloud.calls.putMany;
 
-    // Another device removes the cloud document.
+    // Another legacy client removes the cloud document directly.
     await cloud.removeMany([UUID(9)]);
     await settle();
 
     expect(local.items.some((b) => b.uuid === UUID(9))).toBe(false);
-    // Only the external removal — the local one must not echo back up.
     expect(cloud.calls.removeMany).toBe(cloudRemoves + 1);
+    expect(cloud.calls.putMany).toBe(puts);
   });
 
   it("ignores cloud documents whose id is not a uuid", async () => {
@@ -391,5 +404,318 @@ describe("syncEngine (#409 phase 2)", () => {
     const puts = cloud.calls.putMany;
     await settle();
     expect(cloud.calls.putMany).toBe(puts);
+  });
+});
+
+describe("syncEngine (#409 phase 4 — tombstones and 3-way conflict resolution)", () => {
+  const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+
+  it("propagates offline local deletion on startup instead of resurrecting from cloud", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    const deletedAt = daysAgo(2);
+    const tombstones = createMemoryTombstones({
+      [UUID(20)]: deletedAt,
+    });
+    cloud.docs.set(UUID(20), { ...bm(20), updatedAt: daysAgo(5) });
+
+    const engine = createSyncEngine({ local, cloud, tombstones });
+    await engine.start();
+
+    expect(local.items).toHaveLength(0);
+    expect(cloud.docs.get(UUID(20))).toMatchObject({
+      uuid: UUID(20),
+      deleted: true,
+      deletedAt,
+    });
+    engine.stop();
+  });
+
+  it("applies remote tombstones offline and live without echoing back to cloud", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    const tombstones = createMemoryTombstones();
+    const t21Del = daysAgo(3);
+    const t22Del = daysAgo(1);
+    local.items = [bm(21, { updatedAt: daysAgo(6) }), bm(22, { updatedAt: daysAgo(6) })];
+    cloud.docs.set(UUID(21), {
+      uuid: UUID(21),
+      deleted: true,
+      deletedAt: t21Del,
+      updatedAt: t21Del,
+    });
+    cloud.docs.set(UUID(22), { ...bm(22), updatedAt: daysAgo(6) });
+
+    const engine = createSyncEngine({ local, cloud, tombstones });
+    await engine.start();
+
+    expect(local.items.map((b) => b.uuid)).toEqual([UUID(22)]);
+    expect(tombstones.read()[UUID(21)]).toBe(t21Del);
+
+    const puts = cloud.calls.putMany;
+    await cloud.putMany([
+      {
+        uuid: UUID(22),
+        deleted: true,
+        deletedAt: t22Del,
+        updatedAt: t22Del,
+      },
+    ]);
+    await settle();
+
+    expect(local.items).toHaveLength(0);
+    expect(tombstones.read()[UUID(22)]).toBe(t22Del);
+    // Only the external tombstone write touched cloud
+    expect(cloud.calls.putMany).toBe(puts + 1);
+    engine.stop();
+  });
+
+  it("lets edits strictly newer than a tombstone resurrect in both directions", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    const del23 = daysAgo(5);
+    const del24 = daysAgo(4);
+    const rev23 = daysAgo(1);
+    const rev24 = daysAgo(1);
+    const tombstones = createMemoryTombstones({
+      [UUID(23)]: del23,
+      [UUID(24)]: del24,
+    });
+    // Local edit newer than cloud tombstone -> resurrect to cloud
+    local.items = [bm(24, { title: "Revived Local", updatedAt: rev24 })];
+    cloud.docs.set(UUID(24), {
+      uuid: UUID(24),
+      deleted: true,
+      deletedAt: del24,
+      updatedAt: del24,
+    });
+    // Cloud edit newer than local tombstone -> resurrect locally and clear tombstone
+    cloud.docs.set(UUID(23), {
+      ...bm(23),
+      title: "Revived Cloud",
+      updatedAt: rev23,
+    });
+
+    const engine = createSyncEngine({ local, cloud, tombstones });
+    await engine.start();
+
+    expect(local.items.find((b) => b.uuid === UUID(23))).toMatchObject({ title: "Revived Cloud" });
+    expect(tombstones.read()[UUID(23)]).toBeUndefined();
+    expect(tombstones.read()[UUID(24)]).toBeUndefined();
+    expect(cloud.docs.get(UUID(24))).toMatchObject({ title: "Revived Local" });
+    expect(cloud.docs.get(UUID(24)).deleted).toBeUndefined();
+    engine.stop();
+  });
+
+  it("merges concurrent live edits on different fields and resolves same-field conflicts by updatedAt", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    const base = bm(25, { title: "Base", tags: ["work"], rating: 2 });
+    local.items = [{ ...base }];
+    cloud.docs.set(UUID(25), { ...base });
+
+    const engine = createSyncEngine({ local, cloud });
+    await engine.start();
+
+    // Pause deliveries while simulating simultaneous offline/concurrent edits on two devices
+    const item = local.items[0];
+    // Mutate underlying stores directly then fire a cloud snapshot while both differ from base
+    item.tags = ["work", "sync"];
+    item.rating = 4;
+    item.updatedAt = "2026-06-02T00:00:00.000Z";
+    const putsBefore = cloud.calls.putMany;
+
+    await cloud.putMany([
+      {
+        ...base,
+        title: "Cloud Retitled",
+        rating: 5,
+        updatedAt: "2026-06-03T00:00:00.000Z",
+      },
+    ]);
+    await settle();
+
+    // Both non-overlapping edits survive; rating (edited by both) takes cloud's newer value.
+    const settledLocal = local.items.find((b) => b.uuid === UUID(25));
+    const settledCloud = cloud.docs.get(UUID(25));
+    expect(settledLocal).toMatchObject({
+      title: "Cloud Retitled",
+      tags: ["work", "sync"],
+      rating: 5,
+      updatedAt: "2026-06-03T00:00:00.000Z",
+    });
+    expect(settledCloud).toMatchObject({
+      title: "Cloud Retitled",
+      tags: ["work", "sync"],
+      rating: 5,
+      updatedAt: "2026-06-03T00:00:00.000Z",
+    });
+    // Cloud received the external write + one merged push, then echoes settled cleanly.
+    expect(cloud.calls.putMany).toBe(putsBefore + 2);
+    engine.stop();
+  });
+
+  it("rejects unsafe incoming cloud URLs and strips unsafe favicon URLs", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    cloud.docs.set(UUID(26), {
+      ...bm(26),
+      url: "javascript:alert(1)",
+    });
+    cloud.docs.set(UUID(27), {
+      ...bm(27),
+      url: "https://safe.example/",
+      faviconUrl: "javascript:alert(2)",
+    });
+
+    const engine = createSyncEngine({ local, cloud });
+    await engine.start();
+
+    expect(local.items.some((b) => b.uuid === UUID(26))).toBe(false);
+    expect(local.items.find((b) => b.uuid === UUID(27))).toMatchObject({
+      url: "https://safe.example/",
+      faviconUrl: "",
+    });
+    engine.stop();
+  });
+
+  it("deletes live bookmarks when tombstone timestamp is newer than or equal to updatedAt", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    const tombstones = createMemoryTombstones({
+      [UUID(30)]: daysAgo(1),
+    });
+    // Cloud was edited 3 days ago, local deleted 1 day ago -> delete wins
+    cloud.docs.set(UUID(30), { ...bm(30), title: "Edited Older", updatedAt: daysAgo(3) });
+    // Local was edited 3 days ago, cloud deleted 1 day ago -> delete wins
+    const cloudDelTs = daysAgo(1);
+    local.items = [bm(31, { title: "Local Edited Older", updatedAt: daysAgo(3) })];
+    cloud.docs.set(UUID(31), {
+      uuid: UUID(31),
+      deleted: true,
+      deletedAt: cloudDelTs,
+      updatedAt: cloudDelTs,
+    });
+
+    const engine = createSyncEngine({ local, cloud, tombstones });
+    await engine.start();
+
+    expect(local.items.some((b) => b.uuid === UUID(31))).toBe(false);
+    expect(cloud.docs.get(UUID(30))).toMatchObject({ deleted: true });
+    expect(tombstones.read()[UUID(31)]).toBe(cloudDelTs);
+    engine.stop();
+  });
+
+  it("prunes expired local and cloud tombstones on startup", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    const oldTs = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString();
+    const freshTs = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+    const tombstones = createMemoryTombstones({
+      [UUID(28)]: oldTs,
+      [UUID(29)]: freshTs,
+    });
+    cloud.docs.set(UUID(28), { uuid: UUID(28), deleted: true, deletedAt: oldTs, updatedAt: oldTs });
+    cloud.docs.set(UUID(29), {
+      uuid: UUID(29),
+      deleted: true,
+      deletedAt: freshTs,
+      updatedAt: freshTs,
+    });
+
+    const engine = createSyncEngine({ local, cloud, tombstones });
+    await engine.start();
+
+    expect(tombstones.read()).toEqual({ [UUID(29)]: freshTs });
+    expect(cloud.docs.has(UUID(28))).toBe(false);
+    expect(cloud.docs.has(UUID(29))).toBe(true);
+    engine.stop();
+  });
+
+  it("merges offline non-overlapping field edits across restarts using persisted syncBase", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    const baseStore = createMemorySyncBase();
+    const base = bm(32, { title: "Initial", tags: ["v1"], rating: 2, updatedAt: daysAgo(5) });
+    local.items = [{ ...base }];
+    cloud.docs.set(UUID(32), { ...base });
+
+    const engine1 = createSyncEngine({ local, cloud, baseStore });
+    await engine1.start();
+    engine1.stop();
+
+    // While stopped (offline/paused), local changes tags and cloud changes title + rating
+    local.items[0].tags = ["v1", "offline-local"];
+    local.items[0].rating = 3;
+    local.items[0].updatedAt = daysAgo(2);
+    cloud.docs.set(UUID(32), {
+      ...base,
+      title: "Offline Cloud Title",
+      rating: 5,
+      updatedAt: daysAgo(1),
+    });
+
+    const engine2 = createSyncEngine({ local, cloud, baseStore });
+    await engine2.start();
+
+    expect(local.items.find((b) => b.uuid === UUID(32))).toMatchObject({
+      title: "Offline Cloud Title",
+      tags: ["v1", "offline-local"],
+      rating: 5,
+    });
+    expect(cloud.docs.get(UUID(32))).toMatchObject({
+      title: "Offline Cloud Title",
+      tags: ["v1", "offline-local"],
+      rating: 5,
+    });
+    engine2.stop();
+  });
+
+  it("bounds far-future remote tombstone timestamps against clock skew", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    const tombstones = createMemoryTombstones();
+    const futureTs = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    local.items = [bm(33, { updatedAt: daysAgo(1) })];
+    cloud.docs.set(UUID(33), {
+      uuid: UUID(33),
+      deleted: true,
+      deletedAt: futureTs,
+      updatedAt: futureTs,
+    });
+
+    const engine = createSyncEngine({ local, cloud, tombstones });
+    await engine.start();
+
+    expect(local.items).toHaveLength(0);
+    const recordedMs = Date.parse(tombstones.read()[UUID(33)]);
+    // Bounded near now + 5m rather than stored a year in the future
+    expect(recordedMs).toBeLessThanOrEqual(Date.now() + 6 * 60 * 1000);
+    engine.stop();
+  });
+
+  it("ignores a transient empty local read without pushing tombstones or duplicating bookmarks", async () => {
+    const local = localStore();
+    const cloud = cloudStore();
+    local.items = [bm(34)];
+    cloud.docs.set(UUID(34), { ...bm(34) });
+
+    const engine = createSyncEngine({ local, cloud });
+    await engine.start();
+    const putsBefore = cloud.calls.putMany;
+    const createsBefore = local.calls.create;
+
+    // Simulate a transient empty local list while syncedBase is non-empty and no tombstones exist
+    local.items = [];
+    engine.stop();
+
+    const baseStore = createMemorySyncBase({ [UUID(34)]: bm(34) });
+    const engine2 = createSyncEngine({ local, cloud, baseStore });
+    await engine2.start();
+
+    expect(cloud.calls.putMany).toBe(putsBefore);
+    expect(cloud.docs.get(UUID(34))).toMatchObject({ title: "B34" });
+    expect(local.calls.create).toBe(createsBefore);
+    engine2.stop();
   });
 });

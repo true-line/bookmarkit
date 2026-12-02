@@ -1,329 +1,421 @@
-// #409 phase 2: the cloud sync engine.
+// #409 phase 4: the cloud sync engine.
 //
-// The requirement it serves: Chrome bookmarks stay the main and only store —
-// the local composite — and the cloud is a mirror of it, not a rival. The
-// engine holds the two sides together. It keeps one snapshot of what the last
-// sync said each bookmark looked like, and both directions are the same move:
-// diff the new list against that snapshot, and whatever differs is a change
-// from that side, to be written to the other.
+// Chrome bookmarks stay the primary and only local store (`localCompositeStore`);
+// Firestore mirrors each bookmark as a full document keyed by uuid alongside
+// deleted-bookmark tombstones (`{ uuid, deleted: true, deletedAt, updatedAt }`).
 //
-// The snapshot is updated to the pushed or applied view only after the write
-// lands, which does two things. A failed write leaves the snapshot behind, so
-// the next notification retries it. And an echo — the notification the write
-// itself causes on the other side — differs from the snapshot nowhere, and
-// produces no opposite write: content, not bookkeeping, decides, so there are
-// no depth flags to leak and no loops.
-//
-// Identity is the per-bookmark uuid (phase 1), and the cloud document id IS
-// the uuid, so a document never carries a bookmark-naming field and #407's
-// rule (document id wins, never stored data) holds by construction. Cloud
-// documents whose id is not a uuid are not this engine's bookmarks — they are
-// the legacy Firestore-mode store's, left untouched until phase 3's adoption.
-//
-// Conflicts are last-write-wins on the bookmark's own `updatedAt`, decided at
-// the initial reconcile. After that, each side's changes simply propagate as
-// they arrive: simultaneous edits on two devices resolve by arrival, and
-// phase 4 replaces that with field-level last-write-wins over tombstones.
-// Until then, one case is deliberately not handled: a deletion made while the
-// engine is not running is forgotten — the bookmark comes back on the next
-// reconcile, because the cloud still holds it and a snapshot it is absent
-// from looks like an adoption. That is what phase 4's tombstones are for, and
-// the flag (`bm_sync_enabled`, off everywhere) keeps the engine dark until
-// phase 3's wizard offers it.
+// Every reconcile serializes onto one promise chain and compares both sides
+// against the persisted/settled agreement (`syncedBase` backed by `bm_sync_base`
+// for live bookmarks, `syncedTombstones` for deletions):
+// - Concurrent offline or live edits use 3-way field-level merge (`syncMerge`).
+// - Deletions record tombstones (`tombstones` / Firestore deleted docs) so offline
+//   devices converge on deletes, while edits strictly newer than a tombstone
+//   resurrect cleanly. Transient empty reads never mass-delete either side.
+// - Expired tombstones (> `tombstoneTtlMs`, default 30 days) are pruned on
+//   startup and on subsequent sync activity at least an hour apart.
 
-import { isBookmarkUuid } from "../utils/bookmarkUuid.js";
+import {
+  clampIso,
+  isCloudTombstone,
+  makeCloudTombstone,
+  mergeBookmarks,
+  parseBoundedTime,
+  parseTime,
+  sanitizeIncomingBookmark,
+  syncedFields,
+  syncedView,
+  tombstoneTimeOf,
+  uuidOf,
+} from "./syncMerge.js";
+import {
+  TOMBSTONE_TTL_MS,
+  createMemorySyncBase,
+  createMemoryTombstones,
+} from "./syncTombstones.js";
 
-const SYNCED_FIELDS = [
-  "title",
-  "url",
-  "description",
-  "tags",
-  "rating",
-  "faviconUrl",
-  "urlStatus",
-  "urlStatusReason",
-  "lastOpenedAt",
-  "createdAt",
-  "updatedAt",
-  "folderId",
-];
+const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
-// What each synced field reads as when nothing ever set it — the same defaults
-// the composite's merged bookmarks carry, so an adopted cloud item and the
-// local bookmark it becomes compare equal byte for byte.
-const UNSET = {
-  title: "",
-  url: "",
-  description: "",
-  tags: [],
-  rating: 0,
-  faviconUrl: "",
-  urlStatus: "valid",
-  urlStatusReason: null,
-  lastOpenedAt: "",
-  createdAt: "",
-  updatedAt: "",
-  folderId: "",
-};
+function indexLocal(list = []) {
+  const map = new Map();
+  for (const bookmark of list || []) {
+    const uuid = uuidOf(bookmark);
+    if (uuid) map.set(uuid, bookmark);
+  }
+  return map;
+}
 
-/** The synced view of a bookmark: exactly what the cloud mirrors, as one string. */
-const syncedView = (bookmark) =>
-  JSON.stringify(SYNCED_FIELDS.map((field) => bookmark[field] ?? UNSET[field]));
-
-/** The same fields as a plain payload — no device ids, no derived chrome fields. */
-const syncedFields = (bookmark) =>
-  Object.fromEntries(SYNCED_FIELDS.map((field) => [field, bookmark[field] ?? UNSET[field]]));
-
-/** The uuid a list entry is known by: its own, or the document id it arrived under. */
-const uuidOf = (bookmark) => {
-  if (isBookmarkUuid(bookmark.uuid)) return bookmark.uuid;
-  return isBookmarkUuid(bookmark.id) ? bookmark.id : null;
-};
-
-/**
- * Build one sync engine over a local composite store and a cloud store.
- *
- * @param {object} stores
- * @param {object} stores.local The composite store: `list`, `subscribe`,
- *   `create`, `updateMany`, `removeMany`, `teardown`.
- * @param {object} stores.cloud The cloud store: the same surface plus
- *   `putMany` (a full-document write keyed by uuid, timestamps preserved —
- *   `firebaseStore` provides it). Documents are keyed by uuid.
- * @param {(state: { status: "starting" | "synced" | "error" | "stopped", error?: unknown }) => void}
- *   [stores.onState] Reports the engine's coarse state for whatever surface
- *   phase 3 builds on top.
- */
-export function createSyncEngine({ local, cloud, onState }) {
-  // uuid -> the synced view; the one source of "what has been said".
-  let syncedViews = new Map();
-  // uuid -> the local bookmark's device id, so a removal can find its target.
-  let localIds = new Map();
-  let unsubs = [];
-  // While the engine runs, every queued reconcile checks this before it does
-  // anything: after stop(), the subscriptions are gone but notifications may
-  // already sit on the chain, and without the guard the first of them would
-  // diff against a cleared snapshot and upload the whole collection.
-  let active = false;
-  // Reconciles are serialized: the cloud's snapshot listener does not debounce,
-  // so a write's echo arrives while the write that caused it is still in
-  // flight. Queued behind it, the echo re-reads a world the write has already
-  // settled, and says nothing — the suppression this engine leans on. Diffing
-  // concurrently would race the snapshot and loop.
-  let chain = Promise.resolve();
-
-  const report = (status, error) => onState?.(error ? { status, error } : { status });
-
-  /** Index a list by uuid, dropping anything without one. */
-  const byUuid = (list) => {
-    const map = new Map();
-    for (const bookmark of list) {
-      const uuid = uuidOf(bookmark);
-      if (uuid) map.set(uuid, bookmark);
-    }
-    return map;
-  };
-
-  /**
-   * Write remote changes into the local store, then take them into the
-   * snapshot — the local notification this causes must find its own work
-   * already said, or it would echo back up. Failures propagate: the caller
-   * names them, and the snapshot staying behind turns the next notification
-   * into a retry.
-   */
-  const applyLocally = async (creates, updatePatches, removals) => {
-    if (creates.length === 0 && updatePatches.length === 0 && removals.length === 0) return;
-    const createdIds = new Map();
-    for (const item of creates) {
-      const uuid = uuidOf(item);
-      const node = await local.create({ ...syncedFields(item), uuid });
-      createdIds.set(uuid, node.id);
-    }
-    if (updatePatches.length > 0) await local.updateMany(updatePatches);
-    if (removals.length > 0) await local.removeMany(removals.map(({ id }) => id));
-    if (!active) return; // stopped mid-apply: the state is no longer ours to touch
-    for (const item of creates) {
-      const uuid = uuidOf(item);
-      syncedViews.set(uuid, syncedView(item));
-      localIds.set(uuid, createdIds.get(uuid) ?? localIds.get(uuid) ?? null);
-    }
-    for (const patch of updatePatches) syncedViews.set(patch.uuid, syncedView(patch));
-    for (const { uuid } of removals) {
-      syncedViews.delete(uuid);
-      localIds.delete(uuid);
-    }
-  };
-
-  /**
-   * One direction of the sync: diff `next` against the snapshot and write what
-   * differs to the other side, through the given write. The snapshot moves only
-   * after the write lands, so a refused write is retried by the next
-   * notification instead of being swallowed.
-   */
-  const reconcile = async (next, write) => {
-    const nextByUuid = byUuid(next);
-    const toWrite = [];
-    const toRemove = [];
-    for (const [uuid, bookmark] of nextByUuid) {
-      const view = syncedView(bookmark);
-      if (view !== syncedViews.get(uuid)) {
-        toWrite.push(bookmark);
-        localIds.set(uuid, bookmark.id);
+function indexCloud(list = [], { ttlMs, nowMs, expireOld = false } = {}) {
+  const live = new Map();
+  const tombs = new Map();
+  const expiredIds = [];
+  for (const doc of list || []) {
+    const uuid = uuidOf(doc);
+    if (!uuid) continue;
+    if (isCloudTombstone(doc)) {
+      const rawDel = tombstoneTimeOf(doc);
+      const rawMs = parseTime(rawDel);
+      if (!rawMs) {
+        if (expireOld) expiredIds.push(uuid);
+        continue;
       }
+      const delAt = clampIso(rawDel, nowMs);
+      if (expireOld && nowMs - parseTime(delAt) > ttlMs) {
+        expiredIds.push(uuid);
+      } else {
+        tombs.set(uuid, delAt);
+      }
+      continue;
     }
-    for (const uuid of syncedViews.keys()) {
-      if (!nextByUuid.has(uuid)) toRemove.push(uuid);
+    live.set(uuid, doc);
+  }
+  return { live, tombs, expiredIds };
+}
+
+function createEmptyPlan() {
+  return {
+    localCreates: [],
+    localUpdates: [],
+    localRemovals: [],
+    recordTombs: [],
+    clearTombs: [],
+    cloudPuts: [],
+    cloudPushUuids: new Set(),
+    nextLive: new Map(),
+    nextTombs: new Map(),
+  };
+}
+
+function recordCloudPush(plan, uuid, doc) {
+  plan.cloudPuts.push(doc);
+  plan.cloudPushUuids.add(uuid);
+}
+
+function planLivePair({ uuid, onLocal, onCloud, localDel, base, nowMs, plan }) {
+  if (localDel) plan.clearTombs.push(uuid);
+  const sanitized = sanitizeIncomingBookmark(onCloud);
+  if (!sanitized) {
+    plan.nextLive.set(uuid, base ?? syncedFields(onLocal));
+    return;
+  }
+  const { merged, pushToCloud, applyToLocal } = mergeBookmarks(
+    base,
+    syncedFields(onLocal),
+    sanitized,
+    { nowMs }
+  );
+  if (applyToLocal) {
+    plan.localUpdates.push({ id: onLocal.id, ...merged, uuid });
+  }
+  if (pushToCloud) {
+    recordCloudPush(plan, uuid, { ...merged, uuid });
+  }
+  plan.nextLive.set(uuid, merged);
+}
+
+function planLocalVsCloudTomb({ uuid, onLocal, cloudDel, localDel, nowMs, plan }) {
+  if (parseBoundedTime(cloudDel, nowMs) >= parseBoundedTime(onLocal.updatedAt, nowMs)) {
+    plan.localRemovals.push({ uuid, id: onLocal.id });
+    plan.recordTombs.push({ uuid, deletedAt: cloudDel });
+    plan.nextTombs.set(uuid, cloudDel);
+    return;
+  }
+  if (localDel) plan.clearTombs.push(uuid);
+  const fields = syncedFields(onLocal);
+  recordCloudPush(plan, uuid, { ...fields, uuid });
+  plan.nextLive.set(uuid, fields);
+}
+
+function planCloudVsLocalTomb({ uuid, onCloud, localDel, base, nowMs, plan }) {
+  const cloudTime = parseBoundedTime(onCloud.updatedAt, nowMs);
+  const localDelTime = parseBoundedTime(localDel, nowMs);
+  const unchangedSinceSync = base && syncedView(onCloud) === syncedView(base);
+
+  if (unchangedSinceSync || localDelTime >= cloudTime) {
+    const rawDel = localDelTime >= cloudTime ? localDel : onCloud.updatedAt || localDel;
+    const effectiveDel = clampIso(rawDel, nowMs);
+    if (effectiveDel !== localDel) {
+      plan.recordTombs.push({ uuid, deletedAt: effectiveDel });
     }
-    if (toWrite.length === 0 && toRemove.length === 0) return;
-    if (!active) return; // stopped while this reconcile waited on the chain
-    try {
-      await write(toWrite, toRemove);
-    } catch (error) {
-      report("error", error);
+    recordCloudPush(plan, uuid, makeCloudTombstone(uuid, effectiveDel));
+    plan.nextTombs.set(uuid, effectiveDel);
+    return;
+  }
+
+  const sanitized = sanitizeIncomingBookmark(onCloud);
+  if (!sanitized) return;
+
+  plan.clearTombs.push(uuid);
+  plan.localCreates.push({ uuid, fields: sanitized });
+  plan.nextLive.set(uuid, sanitized);
+}
+
+function planLocalOnly({ uuid, onLocal, localDel, base, source, plan }) {
+  if (localDel) plan.clearTombs.push(uuid);
+  if (base && source === "cloud" && syncedView(onLocal) === syncedView(base)) {
+    plan.localRemovals.push({ uuid, id: onLocal.id });
+    plan.clearTombs.push(uuid);
+    return;
+  }
+  const fields = syncedFields(onLocal);
+  recordCloudPush(plan, uuid, { ...fields, uuid });
+  plan.nextLive.set(uuid, fields);
+}
+
+function planCloudOnly({ uuid, onCloud, prevTomb, nowMs, plan }) {
+  if (prevTomb && parseBoundedTime(onCloud.updatedAt, nowMs) <= parseBoundedTime(prevTomb, nowMs)) {
+    plan.recordTombs.push({ uuid, deletedAt: prevTomb });
+    recordCloudPush(plan, uuid, makeCloudTombstone(uuid, prevTomb));
+    plan.nextTombs.set(uuid, prevTomb);
+    return;
+  }
+  const sanitized = sanitizeIncomingBookmark(onCloud);
+  if (!sanitized) return;
+  plan.localCreates.push({ uuid, fields: sanitized });
+  plan.nextLive.set(uuid, sanitized);
+}
+
+function planTombstonesOnly({ uuid, localDel, cloudDel, prevTomb, source, nowMs, plan }) {
+  if (localDel && cloudDel) {
+    const localMs = parseBoundedTime(localDel, nowMs);
+    const cloudMs = parseBoundedTime(cloudDel, nowMs);
+    if (localMs > cloudMs) {
+      recordCloudPush(plan, uuid, makeCloudTombstone(uuid, clampIso(localDel, nowMs)));
+      plan.nextTombs.set(uuid, clampIso(localDel, nowMs));
       return;
     }
-    if (!active) return; // stopped mid-write: the snapshot was cleared on purpose
-    for (const bookmark of toWrite) syncedViews.set(uuidOf(bookmark), syncedView(bookmark));
-    for (const uuid of toRemove) {
-      syncedViews.delete(uuid);
-      localIds.delete(uuid);
+    if (cloudMs > localMs) {
+      plan.recordTombs.push({ uuid, deletedAt: cloudDel });
+    }
+    plan.nextTombs.set(uuid, cloudDel);
+    return;
+  }
+  if (localDel) {
+    if (source === "cloud" && prevTomb === localDel) {
+      plan.clearTombs.push(uuid);
+      return;
+    }
+    plan.nextTombs.set(uuid, localDel);
+    return;
+  }
+  if (cloudDel) {
+    plan.recordTombs.push({ uuid, deletedAt: cloudDel });
+    plan.nextTombs.set(uuid, cloudDel);
+  }
+}
+
+function planUuid(ctx) {
+  const { onLocal, onCloud, localDel, cloudDel } = ctx;
+  if (onLocal && onCloud) return planLivePair(ctx);
+  if (onLocal && cloudDel) return planLocalVsCloudTomb(ctx);
+  if (onCloud && localDel) return planCloudVsLocalTomb(ctx);
+  if (onLocal) return planLocalOnly(ctx);
+  if (onCloud) return planCloudOnly(ctx);
+  return planTombstonesOnly(ctx);
+}
+
+function commitOutcomes({ uuids, plan, syncedBase, syncedTombstones, baseStore }) {
+  let baseChanged = false;
+  for (const uuid of uuids) {
+    if (plan.nextLive.has(uuid)) {
+      const next = plan.nextLive.get(uuid);
+      if (syncedView(syncedBase.get(uuid)) !== syncedView(next) || !syncedBase.has(uuid)) {
+        syncedBase.set(uuid, next);
+        baseChanged = true;
+      }
+      syncedTombstones.delete(uuid);
+    } else if (plan.nextTombs.has(uuid)) {
+      syncedTombstones.set(uuid, plan.nextTombs.get(uuid));
+      if (syncedBase.delete(uuid)) baseChanged = true;
+    } else {
+      if (syncedBase.delete(uuid)) baseChanged = true;
+      syncedTombstones.delete(uuid);
+    }
+  }
+  if (baseChanged) baseStore.write(syncedBase);
+}
+
+async function applyLocalPlan({ local, tombstones, plan, isActive }) {
+  for (const { uuid, fields } of plan.localCreates) {
+    await local.create({ ...fields, uuid });
+    if (!isActive()) return false;
+  }
+  if (plan.localUpdates.length > 0) {
+    await local.updateMany(plan.localUpdates);
+    if (!isActive()) return false;
+  }
+  if (plan.localRemovals.length > 0) {
+    await local.removeMany(plan.localRemovals.map(({ id }) => id));
+    if (!isActive()) return false;
+  }
+  if (plan.recordTombs.length > 0) {
+    tombstones.record(plan.recordTombs, { force: true });
+  }
+  if (plan.clearTombs.length > 0) {
+    tombstones.clear(plan.clearTombs);
+  }
+  return isActive();
+}
+
+function buildReconcilePlan({
+  locals,
+  clouds,
+  localTombs,
+  cloudTombs,
+  syncedBase,
+  syncedTombstones,
+  source,
+  nowMs,
+}) {
+  const union = new Set([
+    ...locals.keys(),
+    ...clouds.keys(),
+    ...localTombs.keys(),
+    ...cloudTombs.keys(),
+    ...syncedBase.keys(),
+    ...syncedTombstones.keys(),
+  ]);
+  const plan = createEmptyPlan();
+  const nowIso = new Date(nowMs).toISOString();
+  for (const uuid of union) {
+    planUuid({
+      uuid,
+      onLocal: locals.get(uuid),
+      onCloud: clouds.get(uuid),
+      localDel: localTombs.get(uuid),
+      cloudDel: cloudTombs.get(uuid),
+      base: syncedBase.get(uuid) ?? null,
+      prevTomb: syncedTombstones.get(uuid) ?? null,
+      source,
+      nowMs,
+      nowIso,
+      plan,
+    });
+  }
+  return { union, plan };
+}
+
+function isTransientEmptyRead({ localList, cloudList, localTombs, cloudTombs, syncedBaseSize }) {
+  if (localList.length === 0 && localTombs.size === 0 && syncedBaseSize > 0) return true;
+  return cloudList.length === 0 && cloudTombs.size === 0 && syncedBaseSize > 1;
+}
+
+export function createSyncEngine({
+  local,
+  cloud,
+  tombstones = local?.tombstones ?? createMemoryTombstones(),
+  baseStore = local?.syncBase ?? createMemorySyncBase(),
+  tombstoneTtlMs = TOMBSTONE_TTL_MS,
+  onState,
+}) {
+  let syncedBase = new Map();
+  let syncedTombstones = new Map();
+  let unsubs = [];
+  let active = false;
+  let lastPruneMs = 0;
+  let chain = Promise.resolve();
+
+  const isActive = () => active;
+  const report = (status, error) => onState?.(error ? { status, error } : { status });
+
+  const reconcileBoth = async (source) => {
+    if (!active) return;
+    const nowMs = Date.now();
+    const shouldPrune = source === "startup" || nowMs - lastPruneMs >= PRUNE_INTERVAL_MS;
+    if (shouldPrune) {
+      lastPruneMs = nowMs;
+      tombstones.prune(tombstoneTtlMs, nowMs);
+    }
+    const localList = await local.list();
+    if (!active) return;
+    const cloudList = await cloud.list();
+    if (!active) return;
+
+    const {
+      live: clouds,
+      tombs: cloudTombs,
+      expiredIds,
+    } = indexCloud(cloudList, {
+      ttlMs: tombstoneTtlMs,
+      nowMs,
+      expireOld: shouldPrune,
+    });
+    if (shouldPrune && expiredIds.length > 0 && cloud.removeMany) {
+      await cloud.removeMany(expiredIds).catch(() => {});
+      if (!active) return;
+    }
+
+    const localTombs = new Map(Object.entries(tombstones.read()));
+    // Guard against transient empty reads mass-tombstoning cloud or wiping local bookmarks.
+    if (
+      isTransientEmptyRead({
+        localList,
+        cloudList,
+        localTombs,
+        cloudTombs,
+        syncedBaseSize: syncedBase.size,
+      })
+    ) {
+      return;
+    }
+
+    const { union, plan } = buildReconcilePlan({
+      locals: indexLocal(localList),
+      clouds,
+      localTombs,
+      cloudTombs,
+      syncedBase,
+      syncedTombstones,
+      source,
+      nowMs,
+    });
+
+    if (!(await applyLocalPlan({ local, tombstones, plan, isActive }))) return;
+    const localSettled = [...union].filter((uuid) => !plan.cloudPushUuids.has(uuid));
+    commitOutcomes({ uuids: localSettled, plan, syncedBase, syncedTombstones, baseStore });
+
+    if (plan.cloudPuts.length > 0) {
+      await cloud.putMany(plan.cloudPuts);
+      if (!active) return;
+      commitOutcomes({
+        uuids: [...plan.cloudPushUuids],
+        plan,
+        syncedBase,
+        syncedTombstones,
+        baseStore,
+      });
     }
   };
 
-  // A notification is a tick, not a state: by the time its queued reconcile
-  // runs, later writes may have landed (notifications are not debounced and
-  // can queue up behind each other), so whatever payload the tick rode in on
-  // is already history. Every reconcile re-reads the side that changed and
-  // diffs what is actually there — a stale payload can never resurrect work
-  // the snapshot has already said. Nothing is written when there is nothing
-  // to say; a no-op write would only cause another tick on the other side.
-  const reconcileLocal = async () => {
-    if (!active) return;
-    await reconcile(await local.list(), async (toWrite, toRemove) => {
-      if (toWrite.length > 0) {
-        await cloud.putMany(
-          toWrite.map((bookmark) => ({ ...syncedFields(bookmark), uuid: uuidOf(bookmark) }))
-        );
-      }
-      if (toRemove.length > 0) await cloud.removeMany(toRemove);
-    });
+  const enqueueReconcile = (source) => {
+    chain = chain
+      .then(() => reconcileBoth(source))
+      .catch((error) => {
+        if (active) report("error", error);
+      });
   };
 
-  const reconcileCloud = async () => {
-    if (!active) return;
-    await reconcile(await cloud.list(), async (toWrite, toRemove) => {
-      // A fresh local read decides how each remote change lands: a uuid the
-      // local store never had is a create, one it has is a patch against
-      // that bookmark's device id, and a removal needs the id too.
-      const held = byUuid(await local.list());
-      await applyLocally(
-        toWrite.filter((item) => !held.has(uuidOf(item))),
-        toWrite
-          .filter((item) => held.has(uuidOf(item)))
-          .map((item) => ({
-            id: held.get(uuidOf(item)).id,
-            ...syncedFields(item),
-            uuid: uuidOf(item),
-          })),
-        toRemove.filter((uuid) => held.has(uuid)).map((uuid) => ({ uuid, id: held.get(uuid).id }))
-      );
-    });
-  };
-
-  const handleLocal = () => {
-    chain = chain.then(reconcileLocal).catch((error) => report("error", error));
-  };
-
-  const handleCloud = () => {
-    chain = chain.then(reconcileCloud).catch((error) => report("error", error));
-  };
-
-  // Release the subscriptions and drop every trace of the snapshot. Queued
-  // reconciles stay on the chain but the `active` guard turns them into
-  // no-ops, and a write that is already in flight lands without ever touching
-  // the cleared state. A stopped engine and a fresh one share nothing.
   const shutdown = () => {
     active = false;
     unsubs.forEach((unsub) => unsub());
     unsubs = [];
-    syncedViews = new Map();
-    localIds = new Map();
+    syncedBase = new Map();
+    syncedTombstones = new Map();
+    lastPruneMs = 0;
     chain = Promise.resolve();
   };
 
   return {
-    /**
-     * Reconcile once, and stay synced. The subscriptions go up before the
-     * initial reconcile runs, and the reconcile itself is queued on the same
-     * serialized chain the notifications use — so a store that changes while
-     * startup is still reading notifies through the ordinary path, and its
-     * reconcile queues behind the initial one and diffs the settled snapshot.
-     * Nothing can fall into the gap between the reads and the subscriptions.
-     */
     async start() {
       report("starting");
       active = true;
-      const startup = chain.then(async () => {
-        if (!active) return;
-        const locals = byUuid(await local.list());
-        const clouds = byUuid(await cloud.list());
-        const toPush = [];
-        const toCreate = [];
-        const toUpdate = [];
-        const union = new Set([...locals.keys(), ...clouds.keys()]);
-        for (const uuid of union) {
-          const onLocal = locals.get(uuid);
-          const onCloud = clouds.get(uuid);
-          if (onLocal && !onCloud) toPush.push(onLocal);
-          else if (onCloud && !onLocal) toCreate.push(onCloud);
-          else if (syncedView(onLocal) !== syncedView(onCloud)) {
-            // Both sides hold it and they disagree: the bookmark's own updatedAt
-            // decides (#409 — last-write-wins at the reconcile).
-            const localTime = Date.parse(onLocal.updatedAt ?? "") || 0;
-            const cloudTime = Date.parse(onCloud.updatedAt ?? "") || 0;
-            if (localTime >= cloudTime) toPush.push(onLocal);
-            else toUpdate.push(onCloud);
-          }
-        }
-        // The cloud wins locally first, then the local winners go up, and the
-        // snapshot records exactly what was said — the pushed views and the
-        // settled agreement, never a fresh read that could silently adopt a
-        // change the push never carried.
-        localIds = new Map([...locals].map(([uuid, bookmark]) => [uuid, bookmark.id]));
-        await applyLocally(
-          toCreate,
-          toUpdate.map((item) => ({
-            id: locals.get(uuidOf(item))?.id,
-            ...syncedFields(item),
-            uuid: uuidOf(item),
-          })),
-          []
-        );
-        if (toPush.length > 0) {
-          await cloud.putMany(
-            toPush.map((bookmark) => ({ ...syncedFields(bookmark), uuid: uuidOf(bookmark) }))
-          );
-        }
-        if (!active) return;
-        for (const bookmark of toPush) {
-          syncedViews.set(uuidOf(bookmark), syncedView(bookmark));
-        }
-        for (const uuid of union) {
-          if (!syncedViews.has(uuid)) {
-            syncedViews.set(uuid, syncedView(locals.get(uuid) ?? clouds.get(uuid)));
-          }
-        }
-      });
-      // Notifications queue behind the startup from here on — subscribing
-      // before this line would let one run against an empty snapshot.
+      syncedBase = baseStore.read();
+      const startup = chain.then(() => reconcileBoth("startup"));
       chain = startup;
-      unsubs.push(local.subscribe(handleLocal));
-      unsubs.push(cloud.subscribe(handleCloud));
+      unsubs.push(local.subscribe(() => enqueueReconcile("local")));
+      unsubs.push(cloud.subscribe(() => enqueueReconcile("cloud")));
       try {
         await startup;
       } catch (error) {
-        // Startup never leaves a half-built engine behind: the subscriptions
-        // are gone, the snapshot is empty, and the failure is named before it
-        // throws.
         shutdown();
         report("error", error);
         throw error;
@@ -331,7 +423,6 @@ export function createSyncEngine({ local, cloud, onState }) {
       report("synced");
     },
 
-    /** Release both subscriptions and forget the snapshot. */
     stop() {
       shutdown();
       report("stopped");
