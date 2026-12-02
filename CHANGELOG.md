@@ -1,5 +1,13 @@
 # bookmarkit
 
+## 0.22.0
+
+### Minor Changes
+
+- a3687e5: Upgrade built-in agent engine to multi-step Vercel AI SDK tool calling over the canonical tool registry with `<bookmark_data>` containment, non-tool local model fallback, configurable built-in agent profiles (`assistant`, `librarian`, `link-doctor`, `researcher`), and persisted WebMCP toolset configuration (`useAgentConfig`).
+- 10978d2: Add decomposed Options sections and sub-dialogs for configuring built-in/custom agent profiles (`AgentsSection`, `AgentEditorModal`) and granular WebMCP browser agent toolsets and write guardrails (`ToolingSection`, `WebMcpConfigModal`).
+- 789fcc7: Upgrade `AgentSpotlightBar` with an inline agent profile selector and upgrade `AgentPlan` to display live tool-calling status with a Stop control, collapsible step traces, plain-text replies, and an independent Clear agent filter button.
+
 ## 0.21.0
 
 ### Minor Changes
