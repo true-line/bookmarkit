@@ -4,14 +4,19 @@
 
 The account is **passwordless** (#369), signed in through
 `firebase/auth/web-extension` — the entry point Firebase documents for code running
-in an extension. No anonymous sign-in exists on any shipped path (`allowAnonymous`
-is an explicit opt-in the tests make), and no password is ever asked for or
-stored: the user types an email, Firebase emails a one-time link, and clicking it
-returns to the app and signs in. The first completed link creates the account.
+in an extension — and drives the optional Cloud Sync overlay over Chrome's local
+bookmarks store (#409; standalone web-only Firebase store mode is retired). No
+anonymous sign-in exists on any shipped path (`allowAnonymous` is an explicit
+opt-in the tests make), and no password is ever asked for or stored: the user
+types an email, Firebase emails a one-time link, and clicking it returns to the
+app and signs in. When sign-in is pending or refused, Chrome bookmarks remain
+live locally and a non-blocking banner offers one-click re-authentication. The
+first completed link creates the account.
 
-Both surfaces complete sign-in on arrival in `init()`; only the `continueUrl`
-and the extension's callback handoff differ, because Chrome blocks web-origin
-redirects to `chrome-extension://` URLs (`about:blank#blocked`):
+Both extension and dev-origin preview contexts complete sign-in on arrival in
+`init()`; only the `continueUrl` and the extension's callback handoff differ,
+because Chrome blocks web-origin redirects to `chrome-extension://` URLs
+(`about:blank#blocked`):
 
 **Extension** (`src/stores/signInFlow.js` + `public/background.js`):
 

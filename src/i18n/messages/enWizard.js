@@ -1,24 +1,23 @@
-// The Storage surfaces' message catalogue (#284): the Options Storage section
-// (#360 requirement 1) and the three-step Firebase Sync & Login wizard, per the
-// 2026-11-29 mockups. Step 2 absorbs #369's sign-in screen; its `{detail}`
-// slots carry the provider's own error code. Keys are flat and dotted; a
-// plural message is a { one, other, … } object selected by the {count}
-// parameter.
+// The Storage surfaces' message catalogue (#284, #360, #409): the Options
+// Storage section and the three-step Firebase Cloud Sync wizard. Step 2 absorbs
+// #369's passwordless email sign-in, and step 3 displays live sync controls.
 
 export const wizardMessages = {
-  // OptionsModal's Storage section (#360 requirement 1) — the active store as
-  // a pill and the wizard launcher.
+  // OptionsModal's Storage section (#360, #409)
   storage: {
-    body: "Connect your own Firebase project with passwordless login to sync bookmarks.",
+    body: "Sync your Chrome bookmarks across devices using your own Firebase project with passwordless login.",
     configure: "Configure Firebase Sync",
+    disableSync: "Pause sync",
+    enableSync: "Resume sync",
     heading: "Storage & Firebase Sync",
-    pillFirebase: "Firebase · {project}",
+    pillFirebase: "Cloud Sync · {project}",
     pillLocal: "Local Browser DB",
+    pillPaused: "Sync paused · {project}",
+    pillSignIn: "Sign-in needed · {project}",
+    pillStarting: "Syncing · {project}",
   },
 
-  // StorageWizard — the three-step Firebase Sync & Login page (#360), per the
-  // 2026-11-29 mockups. Step 2 absorbs #369's sign-in screen; its `{detail}`
-  // slots carry the provider's own error code.
+  // StorageWizard — the three-step Firebase Cloud Sync page (#360, #409)
   wizard: {
     backToOptions: "Back to Options",
     configContinue: "Continue to sign-in",
@@ -27,14 +26,16 @@ export const wizardMessages = {
       "The config is missing: {keys}. Copy the web app config from Firebase console → Project settings → Your apps.",
     configModeLabel: "Configuration input method",
     configModeManual: "Manual entry",
-    draftSaveFailed:
-      "BookmarkIt couldn't stage the connection in this browser's storage, so the link was not sent. Free up storage space and try again.",
     configModePaste: "Paste JSON",
     commitSaveFailed:
-      "The connection is live, but BookmarkIt couldn't save the choice to this browser's storage — a reload will fall back to the previous store. Nothing was deleted.",
+      "The connection is live, but BookmarkIt couldn't save the choice to this browser's storage — a reload will lose Cloud Sync. Your Chrome bookmarks are unchanged.",
+    disableSync: "Pause cloud sync",
     disconnect: "Disconnect",
     disconnectNote:
-      "Disconnecting returns this browser to This device (the local store). Nothing is deleted from the cloud collection.",
+      "Disconnecting stops cloud sync and returns this browser to local-only Chrome bookmarks. Nothing is deleted locally or from Firestore.",
+    draftSaveFailed:
+      "BookmarkIt couldn't stage the connection in this browser's storage, so the link was not sent. Free up storage space and try again.",
+    enableSync: "Resume cloud sync",
     fieldApiKey: "API Key",
     fieldApiKeyPlaceholder: "AIza…",
     fieldAppId: "App ID",
@@ -46,34 +47,29 @@ export const wizardMessages = {
     loginEmailLabel: "Email address",
     loginEmailPlaceholder: "you@example.com",
     loginIntro:
-      "Firebase sends a one-time link to your inbox — no password anywhere. The first completed link creates the account, and the same email reaches the same bookmarks from any browser.",
+      "Firebase sends a one-time link to your inbox — no password anywhere. The first completed link creates the account, and the same email syncs your bookmarks from any browser.",
     loginPending:
       "Sign-in link sent to {email}. Check your inbox and open the link on this device to finish signing in.",
     loginPendingConnect:
-      "Sign-in link sent to {email}. Check your inbox and open the link on this device — BookmarkIt finishes connecting when it lands back here.",
+      "Sign-in link sent to {email}. Check your inbox and open the link on this device — BookmarkIt adopts and enables Cloud Sync when it lands back here.",
     loginRefused:
       "That sign-in link can't be used — it may have expired, been opened already, or belong to another address. Send a new link and open it to try again. {detail}",
     loginSendFailed: "The link couldn't be sent. {detail}",
     loginSendLink: "Email me a sign-in link",
     loginSending: "Sending…",
-    mergeAskBody: {
-      one: "{cloud} already holds {count} bookmark, so nothing was uploaded. Bring this browser's collection over, or leave the cloud collection untouched.",
-      other:
-        "{cloud} already holds {count} bookmarks, so nothing was uploaded. Bring this browser's collection over, or leave the cloud collection untouched.",
-    },
-    mergeLeave: "Leave the cloud collection untouched",
-    mergeLiveBody: "This browser's bookmarks now live in {cloud}. Saves sync directly from here.",
-    mergeSyncedNote: "Saves, edits and reorders sync to the cloud store as you make them.",
-    mergeUpload: {
-      one: "Upload {count} bookmark to the cloud",
-      other: "Upload {count} bookmarks to the cloud",
-    },
+    mergeLiveBody:
+      "Cloud Sync is active with {cloud}. Changes in Chrome bookmarks mirror automatically.",
+    mergePausedBody:
+      "Cloud Sync for {cloud} is paused. Your Chrome bookmarks stay live and local.",
+    mergeSyncedNote:
+      "Saves, edits, folder moves, and deletes mirror between this Chrome profile and Firestore while sync is on.",
     panelLabel: "Wizard step",
     pasteLabel: "Paste the web app config JSON",
     pastePlaceholder: '{ "apiKey": "AIza…", "projectId": "your-project" }',
-    pillConnected: "Connected · Step 3",
+    pillConnected: "Sync active · Step 3",
     pillConnect: "Not connected · Step 1",
     pillLinkSent: "Link sent · Step 2",
+    pillPaused: "Sync paused · Step 3",
     pillSignIn: "Sign-in required · Step 2",
     rulesConsole: "Open the Firebase console",
     rulesCopy: "Copy the Firestore rules",
@@ -84,11 +80,11 @@ export const wizardMessages = {
     step1Sub: "JSON paste or manual",
     step2: "2. Passwordless Login",
     step2Sub: "Email sign-in link",
-    step3: "3. Merge & Sync",
-    step3Sub: "Firestore active",
+    step3: "3. Cloud Sync",
+    step3Sub: "Mirror & status",
     stepsLabel: "Setup steps",
-    subtitle: "Connect your own Firebase project and sync bookmarks",
-    title: "Firebase Sync & Login",
+    subtitle: "Back up and sync Chrome bookmarks across devices",
+    title: "Firebase Cloud Sync",
     validatedBadge: "Validated",
     validatedProject: "Project {project} · Auth & Firestore ready",
     validatedTitle: "Connected project",

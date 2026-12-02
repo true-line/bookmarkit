@@ -1,11 +1,19 @@
 import { describe, it, expect, beforeEach } from "vitest";
 
-import { SYNC_ENABLED_KEY, readSyncEnabled, writeSyncEnabled } from "./syncSetting.js";
+import {
+  SYNC_ENABLED_KEY,
+  readSyncEnabled,
+  readSyncEnabledRaw,
+  resolveCloudSyncTarget,
+  writeSyncEnabled,
+} from "./syncSetting.js";
+import { writeStoreChoice, writeStoreDraft } from "./storeSetting.js";
 
-describe("syncSetting (#409 phase 2)", () => {
+describe("syncSetting (#409)", () => {
   beforeEach(() => localStorage.clear());
 
-  it("is off by default", async () => {
+  it("is off by default and exposes null when unset so legacy upgrades can detect it", async () => {
+    await expect(readSyncEnabledRaw()).resolves.toBeNull();
     await expect(readSyncEnabled()).resolves.toBe(false);
   });
 
@@ -13,10 +21,59 @@ describe("syncSetting (#409 phase 2)", () => {
     await writeSyncEnabled(true);
 
     expect(localStorage.getItem(SYNC_ENABLED_KEY)).toBe("true");
+    await expect(readSyncEnabledRaw()).resolves.toBe("true");
     await expect(readSyncEnabled()).resolves.toBe(true);
 
     await writeSyncEnabled(false);
 
+    await expect(readSyncEnabledRaw()).resolves.toBe("false");
     await expect(readSyncEnabled()).resolves.toBe(false);
+  });
+
+  it("returns null from resolveCloudSyncTarget when no Firebase config is stored", async () => {
+    await expect(resolveCloudSyncTarget()).resolves.toBeNull();
+  });
+
+  it("prioritizes staged draft over committed choice in resolveCloudSyncTarget", async () => {
+    await writeStoreChoice({
+      type: "firebase",
+      firebaseConfig: { apiKey: "committed-key", projectId: "committed-proj" },
+      appId: "committed-proj",
+    });
+    await writeSyncEnabled(false);
+    await writeStoreDraft({
+      type: "firebase",
+      firebaseConfig: { apiKey: "staged-key", projectId: "staged-proj" },
+      appId: "staged-proj",
+    });
+
+    await expect(resolveCloudSyncTarget()).resolves.toMatchObject({
+      staged: true,
+      paused: false,
+      autoEnableLegacy: false,
+      config: { appId: "staged-proj" },
+    });
+  });
+
+  it("detects paused vs auto-enabled legacy committed Firebase config", async () => {
+    await writeStoreChoice({
+      type: "firebase",
+      firebaseConfig: { apiKey: "k", projectId: "legacy-proj" },
+      appId: "legacy-proj",
+    });
+
+    await expect(resolveCloudSyncTarget()).resolves.toMatchObject({
+      staged: false,
+      paused: false,
+      autoEnableLegacy: true,
+      config: { appId: "legacy-proj" },
+    });
+
+    await writeSyncEnabled(false);
+    await expect(resolveCloudSyncTarget()).resolves.toMatchObject({
+      staged: false,
+      paused: true,
+      autoEnableLegacy: false,
+    });
   });
 });

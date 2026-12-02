@@ -185,6 +185,9 @@ export const dialogMessages = {
     bulkEditFailed: "Failed to update the selected bookmarks. Please try again.",
     checkLinks: "Check Links",
     clearSearch: "Clear Search",
+    cloudSyncSignInAction: "Complete sign-in",
+    cloudSyncSignInBanner:
+      "Cloud Sync needs you to finish Firebase sign-in. Your Chrome bookmarks still work locally.",
     comparing: "Comparing…",
     deleteConfirmQuestion: "Are you sure you want to delete {count} bookmark(s)?",
     deleteFailed: "Failed to delete bookmark(s). Please try again.",
@@ -365,10 +368,14 @@ export const dialogMessages = {
 
   // useBookmarkStore
   store: {
+    adoptedCloud: {
+      one: "Adopted {count} legacy bookmark from Firestore into Chrome bookmarks.",
+      other: "Adopted {count} legacy bookmarks from Firestore into Chrome bookmarks.",
+    },
     // Two whole sentences rather than one with an optional tail: a detail is
     // either there to show or it is not.
     connectionFailed:
-      "The new Firebase connection failed, so the previous store stayed active. {detail}",
+      "The Firebase Cloud Sync connection failed, so your Chrome bookmarks stayed local. {detail}",
     couldNotOpen: "Could not open your bookmarks. {detail}",
     imported: "Imported {count} bookmarks successfully.",
     notInitialized: "Error: Bookmark store is not initialized. Please reload.",
@@ -376,12 +383,10 @@ export const dialogMessages = {
     staleCopyDetail: "Could not refresh bookmarks, so this is the last loaded copy. {detail}",
   },
 
-  // StoreFallbackScreen — the web build's no-store terminal (#361). Two ways
-  // out, no retry: nothing this build can open without one of them.
+  // StoreFallbackScreen — web build without extension bookmarks API (#361, #409)
   storeFallback: {
-    body: "This build has no bookmark store to open: the browser extension owns the local store, and no cloud store is configured. Connect one, or install the extension.",
-    connectCloud: "Connect a cloud store",
-    heading: "Choose a bookmark store",
+    body: "BookmarkIt stores your collection directly in Chrome's bookmarks manager. Install the Chrome extension to open your library.",
+    heading: "Chrome Extension Required",
     installExtension: "Install the extension",
   },
 

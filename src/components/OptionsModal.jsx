@@ -280,9 +280,12 @@ const OptionsModal = ({
   webMcpWritePolicy = DEFAULT_AGENT_CONFIG.webMcpWritePolicy,
   webMcpRegisteredCount = null,
   onUpdateWebMcpConfig,
-  // #360: the Storage section reads the active store and launches the wizard
-  // page; both live outside this dialog (decomposed, do-not-grow).
+  // #360 / #409: the Storage section reads sync state and launches the wizard.
   activeStore = null,
+  cloudSync = null,
+  syncSignIn = null,
+  onEnableCloudSync,
+  onDisableCloudSync,
   onOpenStorageWizard,
   onClose,
 }) => {
@@ -1040,9 +1043,15 @@ const OptionsModal = ({
           setWebMcpConfigOpen(true);
         }}
       />
-      {/* #360: the mockup's Storage & Firebase Sync section — the active
-          store as a pill and the wizard launcher. */}
-      <StorageSection activeStore={activeStore} onConfigure={onOpenStorageWizard} />
+      {/* #360 / #409: the mockup's Storage & Firebase Sync section */}
+      <StorageSection
+        activeStore={activeStore}
+        cloudSync={cloudSync}
+        signIn={syncSignIn}
+        onEnableSync={onEnableCloudSync}
+        onDisableSync={onDisableCloudSync}
+        onConfigure={onOpenStorageWizard}
+      />
 
       {/* #292: the mockup's About, Privacy & Licensing section — version
           and license beside the heading, a privacy subline aligned with

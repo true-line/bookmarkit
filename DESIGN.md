@@ -24,12 +24,11 @@ that frame for the anchor pointing at the link's address and takes its text as
 the title (#365) — nothing is injected until that menu click, and nothing
 stays behind.
 
-The default local store depends on Chrome extension APIs. The standalone web
-build has none, so its store is chosen like every other surface's: from the
-persisted choice (`bm_store`, #360) or the build-time Firebase default. A web
-build with neither shows a purposeful screen offering the two ways out — install
-the extension, or connect a cloud store (#361) — instead of a raw error, so the
-web target is functional whenever a cloud store is configured.
+BookmarkIt requires Chrome's extension bookmarks API (`localCompositeStore`). A
+browser context without `chrome.bookmarks` shows `StoreFallbackScreen` directing
+the user to install the Chrome extension (#361, #409). Firebase runs exclusively
+as the optional Cloud Sync overlay over Chrome bookmarks — there is no standalone
+Firebase store mode.
 
 ## Application and state flow
 
@@ -869,19 +868,21 @@ The create forms hand the store objects carrying a transient `id: null`; the
 store once wrote that through and let it answer on every read, stranding
 deletes and routing every edit to create.
 
-Runtime store selection (#360): the choice lives in `bm_store` (via
-`utils/extensionStorage.js`, local area only — the web app config travels with
-it, never a credential), and `useBookmarkStore` reads it before the factory. A
-staged connection (`bm_store_draft`) outranks it: the wizard stages the draft
-before the link is sent, the load that lands back in the app completes the
-round trip through it, and the hook promotes it to the committed choice only
-after sign-in and a first read have succeeded — a refused link or a refused
-read clears it, leaves the previous store active, and names the cause. Into an
-empty adopted store the previous collection uploads automatically; a non-empty
-one stops the flow and asks (the merge decision), and either way the store
-being left is only ever read. Switching stores re-runs the open against the
-fresh choice, with the old store's `teardown()` first — one teardown per store
-instance (#19) is what makes the switch safe.
+Cloud sync connection and lifecycle (#360, #409 phase 3): Chrome's local
+composite (`local`) is always the primary store. Optional Firebase sync lives in
+`bm_store` (via `utils/extensionStorage.js` — web app config only, never a
+credential) and `bm_sync_enabled` (read via SDK-free `resolveCloudSyncTarget()`).
+A staged wizard connection (`bm_store_draft`) outranks committed settings while
+awaiting passwordless email sign-in: the wizard validates config and sends the
+link, and when the round trip lands back in the full app and proves Firestore
+access, `cloudSyncOverlay.js` promotes `bm_store_draft` → `bm_store`, enables
+`bm_sync_enabled`, adopts any pre-#409 non-UUID Firestore docs back into Chrome's
+local composite (leaving cloud cleanup until after `syncEngine.start()`), and
+mirrors changes continuously. Pre-#409 `bm_store` Firebase configs with unset
+`bm_sync_enabled` auto-upgrade onto the overlay; a refused staged link clears the
+draft while leaving local Chrome bookmarks uninterrupted. Pause/Resume toggles
+`bm_sync_enabled`; Disconnect clears `bm_store`/`bm_store_draft` and stops sync
+without deleting local or cloud bookmarks.
 
 A store write notifies subscribers once, when the whole write is done. Chrome
 reports bookmark changes one event per touched node, and reading the list means
@@ -922,10 +923,11 @@ propagate by arrival until phase 4 adds field-level resolution and tombstones
 (a deletion made while the engine is off is forgotten — the cloud's copy
 reads as an adoption). `firebaseStore.putMany` is the engine's up-write: a
 full document keyed by uuid with the item's own timestamps preserved, so the
-cloud mirrors when a change happened rather than when it was uploaded. The
-engine is switched by `bm_sync_enabled`, off everywhere, until phase 3's
-wizard offers it; the old standalone Firebase store mode remains until the
-same phase retires it.
+cloud mirrors when a change happened rather than when it was uploaded. Phase 3
+activates the overlay from `StorageWizard`, adopts pre-#409 non-UUID cloud
+documents, keeps sign-in non-blocking over local Chrome bookmarks, and retires
+the standalone Firebase store path; phase 4 in `#409` adds tombstones and
+field-level delete tracking.
 
 ## Import/export
 

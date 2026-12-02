@@ -144,14 +144,14 @@ const BookmarkApp = () => {
     importProgress,
     signIn,
     activeStore,
+    cloudSync,
     storeUnavailable,
-    mergeAsk,
     storeRef,
     init,
+    enableCloudSync,
+    disableCloudSync,
     disconnect,
     sendSignInLink,
-    uploadPrevious,
-    leaveCloudUntouched,
     saveBookmark,
     deleteBookmarks,
     saveAllBookmarks,
@@ -1438,60 +1438,25 @@ const BookmarkApp = () => {
     [appendBookmarks, bookmarks, handleImportExportClose, saveAllBookmarks, t]
   );
 
-  // ─── Render ──────────────────────────────────────────────────────────────────
-  // #369/#360: Firebase mode without a session is the wizard's step 2 — not
-  // an empty collection, and not the load-error screen, whose retry could not
-  // succeed. Nothing is written while it shows: the store is only published
-  // once a session's first read arrives through the hook's subscription.
-  if (signIn) {
+  // #361 / #409: Chrome bookmarks stay the primary and only store. When the
+  // bookmarks API is absent outside the extension, show the install screen.
+  if (storeUnavailable) {
+    return <StoreFallbackScreen />;
+  }
+
+  // #360 / #409: the Cloud Sync wizard — never blocks access to local Chrome
+  // bookmarks; lands on sign-in when needed, sync status when connected, else connect.
+  if (wizardOpen) {
+    const wizardMode = signIn ? "sign-in" : cloudSync?.configured ? "sync" : "connect";
     return (
       <StorageWizard
-        mode="sign-in"
+        mode={wizardMode}
         signIn={signIn}
+        cloudSync={cloudSync}
         activeStore={activeStore}
         sendSignInLink={sendSignInLink}
-        showMessage={showCustomMessage}
-      />
-    );
-  }
-
-  // #360 requirement 6: a completed connection that found the cloud store
-  // non-empty stops the flow here — the wizard's step 3 asks, and the
-  // collection waits behind the answer either way.
-  if (mergeAsk) {
-    return (
-      <StorageWizard
-        mode="merge"
-        activeStore={activeStore}
-        mergeAsk={mergeAsk}
-        uploadPrevious={uploadPrevious}
-        leaveCloudUntouched={leaveCloudUntouched}
-        disconnect={disconnect}
-        showMessage={showCustomMessage}
-      />
-    );
-  }
-
-  // #361: the web build has no bookmark API and no cloud store configured.
-  // Terminal — the screen offers the two ways out instead of a retry.
-  // Checked AFTER the wizard branch, or the fallback's own "Connect a cloud
-  // store" button could never open it (#382 review).
-  if (storeUnavailable && !wizardOpen) {
-    return <StoreFallbackScreen onConnectCloud={() => setWizardOpen(true)} />;
-  }
-
-  // #360: the wizard page — launched from Options, or from the fallback
-  // screen's "Connect a cloud store" on the web build (#361). An active
-  // Firebase store opens the wizard at step 3 — sync status and Disconnect,
-  // the only route back to This device; otherwise step 1.
-  if (wizardOpen) {
-    return (
-      <StorageWizard
-        mode={activeStore?.type === "firebase" ? "merge" : "connect"}
-        activeStore={activeStore}
-        mergeAsk={mergeAsk}
-        uploadPrevious={uploadPrevious}
-        leaveCloudUntouched={leaveCloudUntouched}
+        onEnableSync={enableCloudSync}
+        onDisableSync={disableCloudSync}
         disconnect={disconnect}
         showMessage={showCustomMessage}
         onBack={() => setWizardOpen(false)}
@@ -1842,6 +1807,23 @@ const BookmarkApp = () => {
               />
             ) : (
               <>
+                {/* Non-blocking Cloud Sync sign-in notice when session needs email link (#409) */}
+                {signIn && (
+                  <div className="mb-4">
+                    <Banner tone="info">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>{t("app.cloudSyncSignInBanner")}</span>
+                        <Button
+                          type="button"
+                          intent="secondary"
+                          onClick={() => setWizardOpen(true)}
+                        >
+                          {t("app.cloudSyncSignInAction")}
+                        </Button>
+                      </div>
+                    </Banner>
+                  </div>
+                )}
                 {/* Agent status, reply, step trace, and active filter projection (#399) */}
                 {(lastAction || agentRunning || visibleAgentRun) && (
                   <div className="mb-4">
@@ -2055,6 +2037,10 @@ const BookmarkApp = () => {
             webMcpRegisteredCount={registeredTools.length}
             onUpdateWebMcpConfig={agentConfig.updateWebMcpConfig}
             activeStore={activeStore}
+            cloudSync={cloudSync}
+            syncSignIn={signIn}
+            onEnableCloudSync={enableCloudSync}
+            onDisableCloudSync={disableCloudSync}
             onOpenStorageWizard={() => {
               setIsOptionsOpen(false);
               setWizardOpen(true);

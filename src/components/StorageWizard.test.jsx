@@ -41,7 +41,7 @@ describe("StorageWizard step 1 — the project config (#360)", () => {
 
     expect(screen.getByText("1. Project Config")).toBeInTheDocument();
     expect(screen.getByText("2. Passwordless Login")).toBeInTheDocument();
-    expect(screen.getByText("3. Merge & Sync")).toBeInTheDocument();
+    expect(screen.getByText("3. Cloud Sync")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Continue to sign-in" }));
     expect(screen.getByRole("alert")).toHaveTextContent(/isn't a usable Firebase/i);
@@ -226,57 +226,58 @@ describe("StorageWizard in the hook's own modes", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/link sent to reader@example\.test/u);
   });
 
-  it("merge mode asks, and both answers end the question", async () => {
-    const uploadPrevious = vi.fn().mockResolvedValue(undefined);
-    const leaveCloudUntouched = vi.fn().mockResolvedValue(undefined);
+  it("sync mode pauses live sync and returns via Back", async () => {
+    const onDisableSync = vi.fn().mockResolvedValue(undefined);
     const onBack = vi.fn();
     renderWizard({
-      mode: "merge",
-      activeStore: { type: "firebase", projectId: "proj" },
-      mergeAsk: { cloudCount: 3, previousCount: 2, previous: [] },
-      uploadPrevious,
-      leaveCloudUntouched,
+      mode: "sync",
+      cloudSync: { configured: true, enabled: true, status: "synced", projectId: "proj" },
+      onDisableSync,
       onBack,
     });
 
     expect(
-      screen.getByRole("button", { name: "Upload 2 bookmarks to the cloud" })
+      screen.getByText(
+        "Cloud Sync is active with proj. Changes in Chrome bookmarks mirror automatically."
+      )
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Upload 2 bookmarks to the cloud" }));
-    await waitFor(() => expect(uploadPrevious).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Pause cloud sync" }));
+    await waitFor(() => expect(onDisableSync).toHaveBeenCalled());
     expect(onBack).toHaveBeenCalled();
   });
 
-  it("merge mode's leave-untouched ends the question without a write", async () => {
-    const uploadPrevious = vi.fn().mockResolvedValue(undefined);
-    const leaveCloudUntouched = vi.fn().mockResolvedValue(undefined);
+  it("sync mode resumes paused sync and returns via Back", async () => {
+    const onEnableSync = vi.fn().mockResolvedValue(undefined);
     const onBack = vi.fn();
     renderWizard({
-      mode: "merge",
-      activeStore: { type: "firebase", projectId: "proj" },
-      mergeAsk: { cloudCount: 3, previousCount: 2, previous: [] },
-      uploadPrevious,
-      leaveCloudUntouched,
+      mode: "sync",
+      cloudSync: { configured: true, enabled: false, status: "paused", projectId: "proj" },
+      onEnableSync,
       onBack,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Leave the cloud collection untouched" }));
-    await waitFor(() => expect(leaveCloudUntouched).toHaveBeenCalled());
-    expect(uploadPrevious).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Cloud Sync for proj is paused. Your Chrome bookmarks stay live and local.")
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Resume cloud sync" }));
+    await waitFor(() => expect(onEnableSync).toHaveBeenCalled());
     expect(onBack).toHaveBeenCalled();
   });
 
-  it("merge mode offers Disconnect, which returns to This device", async () => {
+  it("sync mode offers Disconnect, which clears cloud sync without deleting data", async () => {
     const disconnect = vi.fn().mockResolvedValue(undefined);
+    const onBack = vi.fn();
     renderWizard({
-      mode: "merge",
-      activeStore: { type: "firebase", projectId: "proj" },
-      mergeAsk: null,
+      mode: "sync",
+      cloudSync: { configured: true, enabled: true, status: "synced", projectId: "proj" },
       disconnect,
+      onBack,
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(disconnect).toHaveBeenCalled());
+    expect(onBack).toHaveBeenCalled();
   });
 });

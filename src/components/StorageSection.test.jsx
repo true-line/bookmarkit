@@ -14,15 +14,64 @@ describe("StorageSection (#360)", () => {
     expect(screen.getByText("Local Browser DB")).toBeInTheDocument();
   });
 
-  it("names the connected Firebase project in the pill", () => {
-    render(
+  it("names the connected Firebase project in the pill and offers pause/resume", () => {
+    const onEnableSync = vi.fn();
+    const onDisableSync = vi.fn();
+    const { rerender } = render(
       <StorageSection
-        activeStore={{ type: "firebase", projectId: "my-bookmarks-app" }}
+        activeStore={{ type: "local" }}
+        cloudSync={{
+          configured: true,
+          enabled: true,
+          status: "synced",
+          projectId: "my-bookmarks-app",
+        }}
+        onEnableSync={onEnableSync}
+        onDisableSync={onDisableSync}
         onConfigure={() => {}}
       />
     );
 
-    expect(screen.getByText("Firebase · my-bookmarks-app")).toBeInTheDocument();
+    expect(screen.getByText("Cloud Sync · my-bookmarks-app")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Pause sync" }));
+    expect(onDisableSync).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <StorageSection
+        activeStore={{ type: "local" }}
+        cloudSync={{
+          configured: true,
+          enabled: false,
+          status: "paused",
+          projectId: "my-bookmarks-app",
+        }}
+        onEnableSync={onEnableSync}
+        onDisableSync={onDisableSync}
+        onConfigure={() => {}}
+      />
+    );
+    expect(screen.getByText("Sync paused · my-bookmarks-app")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Resume sync" }));
+    expect(onEnableSync).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a sign-in pill and hides pause/resume when cloud sync awaits sign-in", () => {
+    render(
+      <StorageSection
+        activeStore={{ type: "local" }}
+        cloudSync={{
+          configured: true,
+          enabled: true,
+          status: "sign-in",
+          projectId: "my-bookmarks-app",
+        }}
+        signIn={{ status: "required", email: null }}
+        onConfigure={() => {}}
+      />
+    );
+
+    expect(screen.getByText("Sign-in needed · my-bookmarks-app")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pause sync" })).not.toBeInTheDocument();
   });
 
   it("opens the wizard from the launcher", () => {

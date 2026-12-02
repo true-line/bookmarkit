@@ -1,19 +1,34 @@
-// #360 requirement 1: the Options dialog's Storage section — the active store
-// as a pill and the Configure Firebase Sync launcher that opens the wizard
-// page. Decomposed from OptionsModal, which is on the do-not-grow list; the
-// section reads the active store, it stages nothing of its own (a launcher
-// opens a page, it does not edit a draft).
+// #360 / #409: the Options dialog's Storage & Firebase Sync section.
+// Shows the Cloud Sync overlay status beside Chrome's local store and launches
+// StorageWizard. Stays free of `.ui-settings-row` classes so OptionsModal's
+// row-count invariant remains intact.
 
 import React from "react";
 import { Button, Typography } from "../design-system/index.js";
 import { useMessages } from "../i18n/index.js";
 
-const StorageSection = ({ activeStore, onConfigure }) => {
+function resolveStoragePill({ activeStore, cloudSync, signIn, t }) {
+  const project = cloudSync?.projectId ?? activeStore?.projectId ?? "";
+  if (signIn && project) return t("storage.pillSignIn", { project });
+  if (cloudSync?.configured) {
+    if (cloudSync.status === "paused") return t("storage.pillPaused", { project });
+    if (cloudSync.status === "starting") return t("storage.pillStarting", { project });
+    return t("storage.pillFirebase", { project });
+  }
+  if (activeStore?.type === "firebase") return t("storage.pillFirebase", { project });
+  return t("storage.pillLocal");
+}
+
+const StorageSection = ({
+  activeStore,
+  cloudSync = null,
+  signIn = null,
+  onEnableSync,
+  onDisableSync,
+  onConfigure,
+}) => {
   const t = useMessages();
-  const pill =
-    activeStore?.type === "firebase"
-      ? t("storage.pillFirebase", { project: activeStore.projectId ?? "" })
-      : t("storage.pillLocal");
+  const pill = resolveStoragePill({ activeStore, cloudSync, signIn, t });
 
   return (
     <section
@@ -54,6 +69,15 @@ const StorageSection = ({ activeStore, onConfigure }) => {
         <Button type="button" intent="secondary" onClick={onConfigure}>
           {t("storage.configure")}
         </Button>
+        {cloudSync?.configured && !signIn && (
+          <Button
+            type="button"
+            intent="secondary"
+            onClick={() => (cloudSync.enabled ? onDisableSync?.() : onEnableSync?.())}
+          >
+            {cloudSync.enabled ? t("storage.disableSync") : t("storage.enableSync")}
+          </Button>
+        )}
       </div>
     </section>
   );
