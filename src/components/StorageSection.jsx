@@ -12,7 +12,9 @@ function resolveStoragePill({ cloudSync, signIn, t }) {
   if (signIn && project) return t("storage.pillSignIn", { project });
   if (cloudSync?.configured) {
     if (cloudSync.status === "paused") return t("storage.pillPaused", { project });
-    if (cloudSync.status === "starting") return t("storage.pillStarting", { project });
+    if (cloudSync.status === "starting" || cloudSync.status === "syncing") {
+      return t("storage.pillStarting", { project });
+    }
     return t("storage.pillFirebase", { project });
   }
   return t("storage.pillLocal");

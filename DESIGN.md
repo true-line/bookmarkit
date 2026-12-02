@@ -907,7 +907,10 @@ is complete.
 Cloud sync (#409) joins the local composite and an optional Firestore store
 through `syncEngine.js`, `syncMerge.js`, and `syncTombstones.js`: `localCompositeStore`
 stays the only store the app writes to, and the engine mirrors every change up and
-adopts every remote change down. Identity is the per-bookmark `uuid`, and the cloud
+adopts every remote change down in batched `bulkAdd` slices (`LOCAL_CREATE_BATCH_SIZE`) while
+emitting live `syncing` phase/count progress for `CloudSyncBar` and flushing subscribers
+immediately on explicit writes so UI updates stream live during pulls. Identity is the
+per-bookmark `uuid`, and the cloud
 document id IS the `uuid`, so the rule above holds by construction — a document never
 stores an `id` field for a read to trip over. The engine keeps one persisted snapshot of the last agreed baseline
 (`syncedBase` in `bm_sync_base` for live bookmarks, `syncedTombstones` for deleted
@@ -922,7 +925,9 @@ for safe HTTP(S) URLs, allowed `urlStatus` values, and bounded string/tag sizes 
 touching Chrome bookmarks). Deletions made locally or offline are captured in
 `bm_tombstones` (`syncTombstones.js`, covering `remove`, `removeMany`, `bulkReplace`, and
 direct Chrome Bookmark Manager removals detected during `list()` with empty-read safety
-guards) and overwrite Firestore docs with content-free `{ uuid, deleted: true,
+guards, including explicit live `chrome.bookmarks.onRemoved` events on the `bookmarkit`
+folder itself while still latching `rootCreatedWithoutData` if the folder is missing on a
+clean startup or transient read) and overwrite Firestore docs with content-free `{ uuid, deleted: true,
 deletedAt, updatedAt }` tombstones under `artifacts/<appId>/users/<uid>/bookmarks/<uuid>`:
 offline devices converge on deletes instead of resurrecting removed bookmarks, edits
 strictly newer than a tombstone resurrect cleanly, and expired tombstones (>30 days) are

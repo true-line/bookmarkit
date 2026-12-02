@@ -66,6 +66,7 @@ import { useNarrowViewport } from "../hooks/useNarrowViewport.js";
 import { useMessages } from "../i18n/index.js";
 
 import ErrorBoundary from "./ErrorBoundary.jsx";
+import CloudSyncBar from "./CloudSyncBar.jsx";
 import StorageWizard from "./StorageWizard.jsx";
 import StoreFallbackScreen from "./StoreFallbackScreen.jsx";
 import HelpModal from "./HelpModal";
@@ -1758,6 +1759,12 @@ const BookmarkApp = () => {
                     </Banner>
                   </div>
                 )}
+
+                <CloudSyncBar
+                  cloudSync={cloudSync}
+                  signIn={signIn}
+                  onOpenSync={() => setWizardOpen(true)}
+                />
                 {/* Agent status, reply, step trace, and active filter projection (#399) */}
                 {(lastAction || agentRunning || visibleAgentRun) && (
                   <div className="mb-4">

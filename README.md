@@ -353,6 +353,9 @@ How Cloud Sync behaves:
   the email link. Once the link lands back in the full app and a Firestore read succeeds, it
   promotes `bm_store` + `bm_sync_enabled`, adopts any pre-existing or legacy non-UUID Firestore docs
   back into Chrome bookmarks without duplicates, and starts continuous bidirectional mirroring.
+  While pulling or adopting cloud bookmarks, `CloudSyncBar` displays live progress and the
+  bookmark list streams updates incrementally in batches (`bulkAdd`) without waiting for the full
+  pull to finish.
 - **Always usable offline / signed out**: Chrome bookmarks never block on auth. If Cloud Sync needs
   sign-in (first connection, expired link, or signed out), a non-blocking banner lets you open step
   2 while local edits continue working — including the toolbar Quick Add popup, which saves directly

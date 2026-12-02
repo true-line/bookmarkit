@@ -14,6 +14,7 @@ export const DEFAULT_CLOUD_SYNC = Object.freeze({
   projectId: null,
   authDomain: null,
   appId: null,
+  progress: null,
   error: null,
 });
 
@@ -34,7 +35,7 @@ async function persistSyncEnabled(enabled, showMessage, fallbackShowMessage) {
 
 function buildOverlayHandlers({ meta, staged, isStale, setCloudSync, setSignIn, showMessage }) {
   return {
-    onState: ({ status, error }) => {
+    onState: ({ status, error, progress }) => {
       if (isStale()) return;
       setCloudSync((prev) => ({
         ...prev,
@@ -42,6 +43,7 @@ function buildOverlayHandlers({ meta, staged, isStale, setCloudSync, setSignIn, 
         configured: true,
         enabled: status !== "paused",
         status,
+        progress: status === "syncing" ? (progress ?? null) : null,
         error: error ? error?.message || String(error) : null,
       }));
     },
@@ -156,7 +158,7 @@ export function useCloudSyncOverlay({ storeRef, showMessageRef, cancelledRef, en
       setSignIn(null);
       setCloudSync((prev) =>
         prev.configured
-          ? { ...prev, enabled: false, status: "paused", error: null }
+          ? { ...prev, enabled: false, status: "paused", progress: null, error: null }
           : DEFAULT_CLOUD_SYNC
       );
       return true;
@@ -199,7 +201,7 @@ export function useCloudSyncOverlay({ storeRef, showMessageRef, cancelledRef, en
       await startOverlay(storeRef.current, target, showMessageRef.current);
     } else {
       setSignIn({ status: "required", code: null, email: null });
-      setCloudSync((prev) => ({ ...prev, status: "sign-in", error: null }));
+      setCloudSync((prev) => ({ ...prev, status: "sign-in", progress: null, error: null }));
     }
   }, [cancelledRef, enableSync, showMessageRef, startOverlay, storeRef]);
 
