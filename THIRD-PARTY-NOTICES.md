@@ -114,8 +114,8 @@ current.
 | `tslib` | 2.8.1 | 0BSD |
 | `undici` | 6.29.1 | MIT |
 | `undici-types` | 7.19.2 | MIT |
-| `websocket-driver` | 0.7.5 | Apache-2.0 |
-| `websocket-extensions` | 0.1.4 | Apache-2.0 |
+| `websocket-driver` | 0.8.3 | Apache-2.0 |
+| `websocket-extensions` | 0.3.0 | Apache-2.0 |
 | `wrap-ansi` | 7.0.0 | MIT |
 | `y18n` | 5.0.8 | ISC |
 | `yargs` | 17.7.2 | MIT |
@@ -3562,7 +3562,7 @@ SOFTWARE.
 
 ---
 
-## websocket-driver 0.7.5
+## websocket-driver 0.8.3
 
 License: Apache-2.0
 
@@ -3585,14 +3585,14 @@ specific language governing permissions and limitations under the License.
 
 ---
 
-## websocket-extensions 0.1.4
+## websocket-extensions 0.3.0
 
 License: Apache-2.0
 
 ### LICENSE.md
 
 ```text
-Copyright 2014-2020 James Coglan
+Copyright 2014-2026 James Coglan
 
 Licensed under the Apache License, Version 2.0 (the "License"); you may not use
 this file except in compliance with the License. You may obtain a copy of the
