@@ -315,6 +315,30 @@ describe("agentRunner multi-step tool loop (#398)", () => {
     expect(limited.stepLimitReached).toBe(true);
     expect(limited.progressNotes).toEqual(["Searching concerts…"]);
   });
+
+  it("flags stepLimitReached when the final capped tool step also emits interim prose (#436)", async () => {
+    const vendor = makeFakeVendor(async () => ({
+      text: "Checking one more folder…",
+      totalUsage: { inputTokens: 180, outputTokens: 30, totalTokens: 210 },
+      steps: [
+        { toolCalls: [{ toolName: "bookmarks_search" }] },
+        { text: "Checking one more folder…", toolCalls: [{ toolName: "bookmarks_search" }] },
+      ],
+    }));
+
+    const capped = await runAgentLoop({
+      vendor,
+      model: { id: "m" },
+      system: "sys",
+      prompt: "show music",
+      tools: SAMPLE_TOOLS,
+      executeTool: vi.fn(async () => okResult({})),
+      maxSteps: 2,
+    });
+
+    expect(capped.stepLimitReached).toBe(true);
+    expect(capped.text).toBe("Checking one more folder…");
+  });
 });
 
 describe("agentRunner local-model fallback (#398)", () => {

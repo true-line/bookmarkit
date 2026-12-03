@@ -500,4 +500,84 @@ describe("useAgentEngine (#398)", () => {
       totalTokens: 440,
     });
   });
+
+  it("includes live in-flight run usage in sessionUsage before settling without double-counting (#436)", async () => {
+    const controller = makeMockController();
+    let resolveRun2;
+    let progressRun2;
+
+    runAgentMock
+      .mockImplementationOnce(async () => ({
+        text: "Done 1.",
+        steps: [],
+        usage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000 },
+        stepLimitReached: false,
+        progressNotes: [],
+        aborted: false,
+        fallbackUsed: false,
+      }))
+      .mockImplementationOnce(
+        ({ onProgress }) =>
+          new Promise((resolve) => {
+            progressRun2 = onProgress;
+            resolveRun2 = resolve;
+          })
+      );
+
+    render(<Probe controller={controller} showMessage={vi.fn()} />);
+    await act(async () => engine.run("first query"));
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent).totalTokens).toBe(1000);
+
+    laterThanRateLimit();
+    let pendingRun2;
+    act(() => {
+      pendingRun2 = engine.run("second query");
+    });
+
+    // Live tokens smaller than Run 1 total -> 1000 + 100 = 1100
+    act(() => {
+      progressRun2({
+        text: "Step 1…",
+        usage: { inputTokens: 80, outputTokens: 20, totalTokens: 100 },
+      });
+    });
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent)).toEqual({
+      inputTokens: 880,
+      outputTokens: 220,
+      totalTokens: 1100,
+    });
+
+    // Live tokens exceeding Run 1 total -> 1000 + 1200 = 2200
+    act(() => {
+      progressRun2({
+        text: "Step 2…",
+        usage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200 },
+      });
+    });
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent)).toEqual({
+      inputTokens: 1800,
+      outputTokens: 400,
+      totalTokens: 2200,
+    });
+
+    // Settle Run 2 with final usage 1300 -> total becomes 1000 + 1300 = 2300 (no double-count)
+    await act(async () => {
+      resolveRun2({
+        text: "Done 2.",
+        steps: [],
+        usage: { inputTokens: 1050, outputTokens: 250, totalTokens: 1300 },
+        stepLimitReached: false,
+        progressNotes: [],
+        aborted: false,
+        fallbackUsed: false,
+      });
+      await pendingRun2;
+    });
+
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent)).toEqual({
+      inputTokens: 1850,
+      outputTokens: 450,
+      totalTokens: 2300,
+    });
+  });
 });

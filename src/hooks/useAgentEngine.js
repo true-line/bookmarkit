@@ -202,6 +202,7 @@ async function executeAgentRun({
   signal,
   isCurrent,
   setLastRun,
+  onLiveUsage,
   onUsageRecorded,
 }) {
   const toolScope = {
@@ -218,6 +219,12 @@ async function executeAgentRun({
   });
   const completedSteps = [];
   let liveUsage = null;
+  let usageRecorded = false;
+  const commitRunUsage = (usage) => {
+    if (usageRecorded) return;
+    usageRecorded = true;
+    onUsageRecorded?.(usage, isCurrent());
+  };
 
   try {
     const resolvedTools = state.registry.resolveTools(toolScope);
@@ -244,13 +251,14 @@ async function executeAgentRun({
         setLastRun((prev) => appendStepToRun(prev, trimmed, profile.id, stepEvent));
       },
       onProgress: (progress) => {
-        if (!isCurrent()) return;
         if (progress?.usage) liveUsage = normalizeUsage(progress.usage) ?? liveUsage;
+        if (!isCurrent()) return;
+        if (liveUsage) onLiveUsage?.(liveUsage);
         setLastRun((prev) => appendProgressToRun(prev, trimmed, profile.id, progress ?? {}));
       },
     });
     const finalUsage = normalizeUsage(result?.usage) ?? liveUsage;
-    onUsageRecorded?.(finalUsage);
+    commitRunUsage(finalUsage);
     if (!isCurrent()) return;
     setLastRun({
       query: trimmed,
@@ -272,10 +280,10 @@ async function executeAgentRun({
     }
   } catch (error) {
     if (signal.aborted || error?.name === "AbortError" || !isCurrent()) {
-      onUsageRecorded?.(liveUsage);
+      commitRunUsage(liveUsage);
       return;
     }
-    onUsageRecorded?.(liveUsage);
+    commitRunUsage(liveUsage);
     handleAgentRunError({
       error,
       effectiveProvider,
@@ -298,6 +306,7 @@ async function executeAgentRun({
  *   isProcessing: boolean,
  *   activeAgentId: string,
  *   lastRun: object|null,
+ *   sessionUsage: { inputTokens: number, outputTokens: number, totalTokens: number }|null,
  *   run: (userQuery: string) => Promise<void>,
  *   cancel: () => void,
  * }}
@@ -314,16 +323,19 @@ export function useAgentEngine({
 } = {}) {
   const [isProcessing, setIsProcessing] = useState(false);
   const [lastRun, setLastRun] = useState(null);
-  const [sessionUsage, setSessionUsage] = useState(null);
+  const [completedSessionUsage, setCompletedSessionUsage] = useState(null);
+  const [liveSessionUsage, setLiveSessionUsage] = useState(null);
 
   const requestIdRef = useRef(0);
   const abortRef = useRef(null);
   const lastCallRef = useRef(0);
 
-  const recordUsage = useCallback((usage) => {
+  const recordUsage = useCallback((usage, isActiveRun) => {
     const clean = normalizeUsage(usage);
-    if (!clean || clean.totalTokens <= 0) return;
-    setSessionUsage((prev) => sumUsage(prev, clean));
+    if (clean && clean.totalTokens > 0) {
+      setCompletedSessionUsage((prev) => sumUsage(prev, clean));
+    }
+    if (isActiveRun) setLiveSessionUsage(null);
   }, []);
 
   const latest = useRef(null);
@@ -345,6 +357,7 @@ export function useAgentEngine({
     abortRef.current?.abort();
     abortRef.current = null;
     setIsProcessing(false);
+    setLiveSessionUsage(null);
     setLastRun((prev) => (prev && !prev.error ? { ...prev, aborted: true } : prev));
   }, []);
 
@@ -377,6 +390,7 @@ export function useAgentEngine({
       const isCurrent = () => requestId === requestIdRef.current;
 
       setIsProcessing(true);
+      setLiveSessionUsage(null);
       setLastRun(createInitialRun(trimmed, profile.id));
 
       try {
@@ -387,6 +401,7 @@ export function useAgentEngine({
           signal: abortController.signal,
           isCurrent,
           setLastRun,
+          onLiveUsage: setLiveSessionUsage,
           onUsageRecorded: recordUsage,
         });
       } finally {
@@ -395,6 +410,10 @@ export function useAgentEngine({
     },
     [recordUsage]
   );
+
+  const sessionUsage = isProcessing
+    ? sumUsage(completedSessionUsage, liveSessionUsage)
+    : completedSessionUsage;
 
   return {
     isProcessing,

@@ -292,7 +292,8 @@ function didHitStepLimit(res, hasTools, clampedMaxSteps, aborted) {
   if (!hasTools || aborted) return false;
   const sdkSteps = Array.isArray(res?.steps) ? res.steps : [];
   if (sdkSteps.length < clampedMaxSteps) return false;
-  if (String(res?.text ?? "").trim()) return false;
+  // Wait-free check: if the final allowed step emitted toolCalls, stepCountIs stopped the
+  // loop before the model could inspect those results — even if that step emitted progress prose.
   const lastStep = sdkSteps[sdkSteps.length - 1];
   return Array.isArray(lastStep?.toolCalls) && lastStep.toolCalls.length > 0;
 }
