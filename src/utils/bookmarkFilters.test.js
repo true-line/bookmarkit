@@ -335,4 +335,68 @@ describe("findIncludes and Phase 1 display actions", () => {
       applyAgentPlan([{ action: "findUntagged", parameters: {} }], sample).map((b) => b.id)
     ).toEqual(["2"]);
   });
+
+  it("supports searchAnyBookmarks, excludeBookmarks, findWithAnyTags, matchIds, and distinct slot merge (#435)", () => {
+    const musicList = [
+      { id: "1", title: "Jazz Concert Tickets", url: "https://tix.example", tags: ["live"] },
+      {
+        id: "2",
+        title: "Fender Stratocaster",
+        url: "https://guitar.example",
+        tags: ["instrument"],
+      },
+      { id: "3", title: "Classical Radio", url: "https://music.example", tags: ["podcast"] },
+      { id: "4", title: "Cooking Pasta", url: "https://food.example", tags: ["recipe"] },
+    ];
+
+    expect(
+      applyAgentPlan(
+        [{ action: "searchAnyBookmarks", parameters: { terms: ["concert", "music", "guitar"] } }],
+        musicList
+      ).map((b) => b.id)
+    ).toEqual(["1", "2", "3"]);
+
+    expect(
+      applyAgentPlan(
+        [
+          { action: "searchAnyBookmarks", parameters: { terms: ["concert", "music", "guitar"] } },
+          { action: "excludeBookmarks", parameters: { terms: ["podcast"] } },
+        ],
+        musicList
+      ).map((b) => b.id)
+    ).toEqual(["1", "2"]);
+
+    expect(
+      applyAgentPlan(
+        [{ action: "findWithAnyTags", parameters: { tags: ["live", "recipe"] } }],
+        musicList
+      ).map((b) => b.id)
+    ).toEqual(["1", "4"]);
+
+    expect(
+      applyAgentPlan([{ action: "matchIds", parameters: { ids: ["2", "4"] } }], musicList).map(
+        (b) => b.id
+      )
+    ).toEqual(["2", "4"]);
+
+    // searchBookmarks, searchAnyBookmarks, and matchIds occupy separate slots so
+    // combined constraints AND together while each replaces only its own prior step.
+    const combined = mergeAgentPlan(
+      [
+        { action: "searchAnyBookmarks", parameters: { terms: ["old"] } },
+        { action: "filterByRating", parameters: { minRating: 4 } },
+      ],
+      [
+        { action: "searchBookmarks", parameters: { searchTerm: "jazz" } },
+        { action: "searchAnyBookmarks", parameters: { terms: ["concert", "guitar"] } },
+        { action: "matchIds", parameters: { ids: ["1", "2"], label: "Music picks" } },
+      ]
+    );
+    expect(combined).toEqual([
+      { action: "searchAnyBookmarks", parameters: { terms: ["concert", "guitar"] } },
+      { action: "filterByRating", parameters: { minRating: 4 } },
+      { action: "searchBookmarks", parameters: { searchTerm: "jazz" } },
+      { action: "matchIds", parameters: { ids: ["1", "2"], label: "Music picks" } },
+    ]);
+  });
 });

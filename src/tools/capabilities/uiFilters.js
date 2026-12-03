@@ -2,8 +2,10 @@
 // Keeps agent filter projection (`lastAction`) and manual filters
 // (`manualFilters`) strictly independent per DESIGN.md.
 
+import { applyAgentPlan } from "../../utils/bookmarkFilters.js";
 import { UNFILED, normalizeFolderPath } from "../../utils/folderTree.js";
 import { EMPTY_FILTERS } from "../../utils/manualFilters.js";
+import { COMMON_FILTER_PROPERTIES } from "./filterSchema.js";
 import {
   ERROR_CODES,
   MAX_RESULT_LIMIT,
@@ -96,6 +98,20 @@ function addSortAndLimitSteps(steps, args) {
   }
 }
 
+function cleanStringList(raw, maxItems = Infinity) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of raw) {
+    if (out.length >= maxItems) break;
+    const clean = typeof entry === "string" ? entry.trim() : "";
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
 function buildAgentPlanSteps(args) {
   const steps = [];
   if (typeof args.query === "string" && args.query.trim()) {
@@ -104,6 +120,23 @@ function buildAgentPlanSteps(args) {
       parameters: { searchTerm: args.query.trim() },
       priority: 1,
     });
+  }
+  const anyTerms = cleanStringList(args.anyQueries, 25);
+  if (anyTerms.length > 0) {
+    steps.push({ action: "searchAnyBookmarks", parameters: { terms: anyTerms }, priority: 1 });
+  }
+  const matchIds = cleanStringList(args.ids, 200);
+  if (matchIds.length > 0) {
+    const label = typeof args.label === "string" ? args.label.trim() : "";
+    steps.push({
+      action: "matchIds",
+      parameters: { ids: matchIds, ...(label ? { label } : {}) },
+      priority: 1,
+    });
+  }
+  const excludeTerms = cleanStringList(args.excludeQueries, 25);
+  if (excludeTerms.length > 0) {
+    steps.push({ action: "excludeBookmarks", parameters: { terms: excludeTerms }, priority: 2 });
   }
   if (args.fieldMatch) {
     const action = args.fieldMatch.op === "startsWith" ? "findStartsWith" : "findIncludes";
@@ -119,6 +152,10 @@ function buildAgentPlanSteps(args) {
       parameters: { includeTags: args.includeTags || [], excludeTags: args.excludeTags || [] },
       priority: 3,
     });
+  }
+  const anyTags = cleanStringList(args.includeAnyTags, 50);
+  if (anyTags.length > 0) {
+    steps.push({ action: "findWithAnyTags", parameters: { tags: anyTags }, priority: 3 });
   }
   addScopeAndStateSteps(steps, args);
   addRatingStep(steps, args);
@@ -136,10 +173,15 @@ export function executeSetAgentFilter(args, controller) {
   }
   const merge = args?.merge === true;
   const plan = controller.setAgentPlan(steps, { merge });
+  const allBookmarks = controller.getBookmarks?.();
+  const matchedCount = Array.isArray(allBookmarks)
+    ? applyAgentPlan(plan, allBookmarks).length
+    : undefined;
   return okResult({
     appliedSteps: steps.length,
     merge,
     activePlanSteps: Array.isArray(plan) ? plan.length : 1,
+    ...(matchedCount !== undefined ? { matchedCount } : {}),
   });
 }
 
@@ -202,35 +244,19 @@ export const viewSetAgentFilterTool = {
   surfaces: SURFACES_ALL,
   annotations: UI_ANNOTATIONS,
   description:
-    "Update the visible shelf via the agent filter projection (`lastAction`) without changing manual filters. " +
-    "Set merge: true to refine the current agent filter, or false (default) to replace it.",
+    "Update the visible bookmark shelf via the agent filter projection (`lastAction`) without changing " +
+    "manual filters. Supports anyQueries (multi-term OR matching), excludeQueries, includeAnyTags, or explicit " +
+    "ids + optional label to display a curated set of bookmarks on screen. Set merge: true to refine or false (default) to replace.",
   inputSchema: {
     type: "object",
     properties: {
-      query: { type: "string", maxLength: 500 },
-      fieldMatch: {
-        type: "object",
-        properties: {
-          field: { type: "string", enum: ["title", "url", "description", "tags"] },
-          op: { type: "string", enum: ["includes", "startsWith"] },
-          value: { type: "string", maxLength: 500 },
-        },
-        required: ["field", "op", "value"],
-        additionalProperties: false,
+      ...COMMON_FILTER_PROPERTIES,
+      label: {
+        type: "string",
+        maxLength: 120,
+        description: "Short display label describing the curated IDs filter when ids is provided.",
       },
-      includeTags: { type: "array", items: { type: "string", maxLength: 100 }, maxItems: 50 },
-      excludeTags: { type: "array", items: { type: "string", maxLength: 100 }, maxItems: 50 },
-      folder: { type: "string", maxLength: 500 },
-      unfiled: { type: "boolean" },
-      minRating: { type: "integer", minimum: 0, maximum: 5 },
-      maxRating: { type: "integer", minimum: 0, maximum: 5 },
-      exactRating: { type: "integer", minimum: 0, maximum: 5 },
-      unratedOnly: { type: "boolean" },
-      brokenOnly: { type: "boolean" },
-      neverOpened: { type: "boolean" },
-      untagged: { type: "boolean" },
       sortBy: { type: "string", enum: AGENT_SORT_ENUM },
-      order: { type: "string", enum: ["asc", "desc"] },
       limit: { type: "integer", minimum: 1, maximum: MAX_RESULT_LIMIT },
       limitDirection: { type: "string", enum: ["first", "last"] },
       merge: { type: "boolean" },

@@ -53,6 +53,7 @@ const Probe = ({
       <span data-testid="processing">{engine.isProcessing ? "working" : "idle"}</span>
       <span data-testid="agent-id">{engine.activeAgentId}</span>
       <span data-testid="last-run">{JSON.stringify(engine.lastRun)}</span>
+      <span data-testid="session-usage">{JSON.stringify(engine.sessionUsage)}</span>
     </div>
   );
 };
@@ -438,5 +439,145 @@ describe("useAgentEngine (#398)", () => {
       if (previousProvider === undefined) delete globalThis.__llm_provider__;
       else globalThis.__llm_provider__ = previousProvider;
     }
+  });
+
+  it("tracks live progress notes, cumulative sessionUsage, and emits completion or stepLimit notices (#435)", async () => {
+    const showMessage = vi.fn();
+    const controller = makeMockController();
+    runAgentMock
+      .mockImplementationOnce(async ({ onProgress }) => {
+        onProgress({
+          text: "Scanning music keywords…",
+          usage: { inputTokens: 100, outputTokens: 25, totalTokens: 125 },
+        });
+        return {
+          text: "Filtered 4 music bookmarks.",
+          steps: [
+            {
+              stepIndex: 0,
+              toolName: "view_set_agent_filter",
+              status: "ok",
+              result: okResult({ matchedCount: 4 }),
+            },
+          ],
+          usage: { inputTokens: 150, outputTokens: 40, totalTokens: 190 },
+          stepLimitReached: false,
+          progressNotes: ["Scanning music keywords…"],
+          aborted: false,
+          fallbackUsed: false,
+        };
+      })
+      .mockImplementationOnce(async () => ({
+        text: "",
+        steps: [{ stepIndex: 0, toolName: "bookmarks_search", status: "ok", result: okResult({}) }],
+        usage: { inputTokens: 200, outputTokens: 50, totalTokens: 250 },
+        stepLimitReached: true,
+        progressNotes: ["Checked concerts."],
+        aborted: false,
+        fallbackUsed: false,
+      }));
+
+    render(<Probe controller={controller} showMessage={showMessage} />);
+    await act(async () => engine.run("show music bookmarks"));
+
+    expect(showMessage).toHaveBeenCalledWith("Filtered 4 music bookmarks.", "info");
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent)).toEqual({
+      inputTokens: 150,
+      outputTokens: 40,
+      totalTokens: 190,
+    });
+
+    laterThanRateLimit();
+    await act(async () => engine.run("second query"));
+
+    expect(showMessage).toHaveBeenLastCalledWith(
+      expect.stringMatching(/step limit before replying/i),
+      "info"
+    );
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent)).toEqual({
+      inputTokens: 350,
+      outputTokens: 90,
+      totalTokens: 440,
+    });
+  });
+
+  it("includes live in-flight run usage in sessionUsage before settling without double-counting (#436)", async () => {
+    const controller = makeMockController();
+    let resolveRun2;
+    let progressRun2;
+
+    runAgentMock
+      .mockImplementationOnce(async () => ({
+        text: "Done 1.",
+        steps: [],
+        usage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000 },
+        stepLimitReached: false,
+        progressNotes: [],
+        aborted: false,
+        fallbackUsed: false,
+      }))
+      .mockImplementationOnce(
+        ({ onProgress }) =>
+          new Promise((resolve) => {
+            progressRun2 = onProgress;
+            resolveRun2 = resolve;
+          })
+      );
+
+    render(<Probe controller={controller} showMessage={vi.fn()} />);
+    await act(async () => engine.run("first query"));
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent).totalTokens).toBe(1000);
+
+    laterThanRateLimit();
+    let pendingRun2;
+    act(() => {
+      pendingRun2 = engine.run("second query");
+    });
+
+    // Live tokens smaller than Run 1 total -> 1000 + 100 = 1100
+    act(() => {
+      progressRun2({
+        text: "Step 1…",
+        usage: { inputTokens: 80, outputTokens: 20, totalTokens: 100 },
+      });
+    });
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent)).toEqual({
+      inputTokens: 880,
+      outputTokens: 220,
+      totalTokens: 1100,
+    });
+
+    // Live tokens exceeding Run 1 total -> 1000 + 1200 = 2200
+    act(() => {
+      progressRun2({
+        text: "Step 2…",
+        usage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200 },
+      });
+    });
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent)).toEqual({
+      inputTokens: 1800,
+      outputTokens: 400,
+      totalTokens: 2200,
+    });
+
+    // Settle Run 2 with final usage 1300 -> total becomes 1000 + 1300 = 2300 (no double-count)
+    await act(async () => {
+      resolveRun2({
+        text: "Done 2.",
+        steps: [],
+        usage: { inputTokens: 1050, outputTokens: 250, totalTokens: 1300 },
+        stepLimitReached: false,
+        progressNotes: [],
+        aborted: false,
+        fallbackUsed: false,
+      });
+      await pendingRun2;
+    });
+
+    expect(JSON.parse(screen.getByTestId("session-usage").textContent)).toEqual({
+      inputTokens: 1850,
+      outputTokens: 450,
+      totalTokens: 2300,
+    });
   });
 });

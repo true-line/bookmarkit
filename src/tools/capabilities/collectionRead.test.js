@@ -253,4 +253,19 @@ describe("collection.read tools (#395)", () => {
       expect(tool.inputSchema.additionalProperties).toBe(false);
     }
   });
+
+  it("supports anyQueries, excludeQueries, includeAnyTags, and ids in bookmarks_search (#435)", async () => {
+    const ctrl = makeController();
+    const byAny = await executeSearchBookmarks(
+      { anyQueries: ["pinecone", "sourdough", "old"], excludeQueries: ["deprecation"] },
+      ctrl
+    );
+    expect(byAny.data.items.map((b) => b.id)).toEqual(["1", "2"]);
+
+    const byIds = await executeSearchBookmarks({ ids: ["2", "4"] }, ctrl);
+    expect(byIds.data.items.map((b) => b.id)).toEqual(["2", "4"]);
+
+    const byAnyTag = await executeSearchBookmarks({ includeAnyTags: ["ai", "archive"] }, ctrl);
+    expect(byAnyTag.data.items.map((b) => b.id)).toEqual(["1", "4"]);
+  });
 });

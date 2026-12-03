@@ -97,6 +97,15 @@ export const dialogMessages = {
     runningGeneric: "Working…",
     aborted: "Stopped before completion.",
     partialNotice: "Stopped after an error; earlier steps already ran.",
+    stepLimitReached:
+      "Reached the tool step limit before finishing — review steps or narrow your request.",
+    tokens: "{count} tokens",
+    tokensSession: "Session: {count}",
+    tokensBreakdown: "{input} in · {output} out",
+    tokensBreakdownWithSession: "{input} in · {output} out · Session total: {session}",
+    matches: "{count} matches",
+    shown: "{count} shown",
+    curatedBookmarks: "{count} matching bookmarks",
     dismissRun: "Dismiss agent response",
     clearFilter: "Clear agent filter",
     stepsSummary: {
@@ -177,6 +186,9 @@ export const dialogMessages = {
       other: "{detail} {count} earlier steps already completed — review changes before retrying.",
     },
     agentRunning: "Agent is working…",
+    agentCompleted: "{agent} finished ({count} steps).",
+    agentStepLimitReached:
+      "{agent} reached the step limit before replying — review steps or narrow your request.",
     alreadyOrganized: "Nothing to change — these bookmarks are already organized.",
     applyFailed: "Failed to apply the changes. Please try again.",
     archiveStop: "Stop ({done}/{total})",

@@ -47,7 +47,8 @@ The project is built with Vite, styled with Tailwind CSS, and designed for flexi
 - Natural language commands (AI agent)
   - Press **Cmd/Ctrl+K** to summon the agent command bar — a Spotlight-style
     overlay, not a field in the filter strip
-  - Examples: “find github”, “find tags: react then sort by rating descending”, “show 3 stars or more”, “remove duplicates”, “clean up my bookmarks”
+  - Examples: “find github”, “show all music, concert, or instrument bookmarks”, “find tags: react then sort by rating descending”, “show 3 stars or more”, “remove duplicates”, “clean up my bookmarks”
+  - Agent progress renders inline inside a scrollable banner with live step notes, per-step match counts, completion toasts, and per-run/session token usage totals.
   - Persist sorted order across all bookmarks (e.g., “reorder descending by title”). A saved order
     is applied within each folder, since a bookmark’s position only exists among its siblings.
 - Import / Export
