@@ -11,6 +11,7 @@ import KeyEncryptionSection from "./KeyEncryptionSection.jsx";
 import StorageSection from "./StorageSection.jsx";
 import ToolingSection from "./ToolingSection.jsx";
 import WebMcpConfigModal from "./WebMcpConfigModal.jsx";
+import { useAppRuntime } from "../appRuntime.js";
 import { BackIcon } from "./icons.jsx";
 import { Button, IconButton, InputField, Modal, Typography } from "../design-system/index.js";
 import { useMessages } from "../i18n/index.js";
@@ -290,6 +291,7 @@ const OptionsModal = ({
   onClose,
 }) => {
   const t = useMessages();
+  const { web } = useAppRuntime();
   const { choice: localeChoice, setLocale, locales } = useLocale();
   const [models, setModels] = useState([]);
   const [isLoadingModels, setIsLoadingModels] = useState(false);
@@ -419,19 +421,20 @@ const OptionsModal = ({
     ? draft.defaultAgentId
     : (enabledAgentProfiles[0]?.id ?? DEFAULT_AGENT_ID);
   const commitDraft = () => {
-    onChange?.(draft.provider);
-    // The patch names its provider: it belongs to the staged choice, which
-    // this same commit is activating (#293).
-    onChangeOptions?.(draft.providerOptions, draft.provider);
+    if (!web) {
+      // The patch belongs to the provider this commit is activating (#293).
+      onChange?.(draft.provider);
+      onChangeOptions?.(draft.providerOptions, draft.provider);
+      onWebMcpEnabledChange?.(draft.webMcpEnabled);
+      if (agentConfigLoaded && dirtyKeys.current.has("defaultAgentId")) {
+        onDefaultAgentIdChange?.(normalizedDefaultAgentId);
+      }
+    }
     onThemeChange?.(draft.currentTheme);
     setLocale(draft.localeChoice);
     onReduceMotionChange?.(draft.reduceMotion);
     onEffectsChange?.(draft.effects);
     onRemoteFaviconsChange?.(draft.remoteFavicons);
-    onWebMcpEnabledChange?.(draft.webMcpEnabled);
-    if (agentConfigLoaded && dirtyKeys.current.has("defaultAgentId")) {
-      onDefaultAgentIdChange?.(normalizedDefaultAgentId);
-    }
     onClose?.();
   };
 
@@ -560,6 +563,7 @@ const OptionsModal = ({
   };
 
   useEffect(() => {
+    if (web) return;
     if (!isValidBaseUrl(debouncedBaseUrl)) {
       setBaseUrlError(t("options.invalidBaseUrl"));
       return;
@@ -567,7 +571,7 @@ const OptionsModal = ({
     setBaseUrlError("");
     fetchModels();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.provider, debouncedApiKey, debouncedBaseUrl]);
+  }, [web, draft.provider, debouncedApiKey, debouncedBaseUrl]);
 
   const providerEntries = [
     { value: LLM_PROVIDERS.GEMINI, label: t("options.providerGemini") },
@@ -608,11 +612,8 @@ const OptionsModal = ({
     );
   };
 
-  // The settings body: one reading for both chromes. Every control edits the
-  // draft (#293), and the pill reads the draft too — Done is what makes it
-  // true.
-  const body = (
-    <div style={{ display: "grid", gap: "var(--ui-space-gutter-lg)" }}>
+  const providerSettings = !web && (
+    <>
       {/* Read-only status: shows what provider + model will actually be
           used once Done commits, as the options-settings screen's
           active-provider pill — with the asks' own readiness rule (#349),
@@ -845,6 +846,57 @@ const OptionsModal = ({
         onDisableEncryption={onDisableEncryption}
         onUnlock={onUnlock}
       />
+    </>
+  );
+
+  const extensionSettings = !web && (
+    <>
+      <AgentsSection
+        profiles={agentProfiles}
+        defaultAgentId={normalizedDefaultAgentId}
+        disabled={!agentConfigLoaded}
+        onDefaultAgentIdChange={(nextId) => patchDraft({ defaultAgentId: nextId })}
+        onEditAgent={(profile) => {
+          if (!agentConfigLoaded) return;
+          pendingTriggerFocusRef.current = `edit-agent:${profile.id}`;
+          setEditingAgentTarget({ isNew: false, profile });
+        }}
+        onNewAgent={() => {
+          if (!agentConfigLoaded) return;
+          pendingTriggerFocusRef.current = "new-agent";
+          setEditingAgentTarget({ isNew: true, profile: null });
+        }}
+      />
+      <ToolingSection
+        webMcpEnabled={draft.webMcpEnabled}
+        webMcpAvailable={webMcpAvailable}
+        disabled={!agentConfigLoaded}
+        registeredToolCount={webMcpRegisteredCount}
+        onToggleEnabled={(checked) => patchDraft({ webMcpEnabled: checked })}
+        onConfigure={() => {
+          if (!agentConfigLoaded) return;
+          pendingTriggerFocusRef.current = "configure-webmcp";
+          setWebMcpConfigOpen(true);
+        }}
+      />
+      {/* #360 / #409: the mockup's Storage & Firebase Sync section */}
+      <StorageSection
+        activeStore={activeStore}
+        cloudSync={cloudSync}
+        signIn={syncSignIn}
+        onEnableSync={onEnableCloudSync}
+        onDisableSync={onDisableCloudSync}
+        onConfigure={onOpenStorageWizard}
+      />
+    </>
+  );
+
+  // The settings body: one reading for both chromes. Every control edits the
+  // draft (#293), and the pill reads the draft too — Done is what makes it
+  // true.
+  const body = (
+    <div style={{ display: "grid", gap: "var(--ui-space-gutter-lg)" }}>
+      {providerSettings}
       {/* Theme settings */}
       <section style={sectionDivided} aria-labelledby="options-appearance-heading">
         <Typography
@@ -1015,43 +1067,7 @@ const OptionsModal = ({
           </span>
         </label>
       </section>
-      <AgentsSection
-        profiles={agentProfiles}
-        defaultAgentId={normalizedDefaultAgentId}
-        disabled={!agentConfigLoaded}
-        onDefaultAgentIdChange={(nextId) => patchDraft({ defaultAgentId: nextId })}
-        onEditAgent={(profile) => {
-          if (!agentConfigLoaded) return;
-          pendingTriggerFocusRef.current = `edit-agent:${profile.id}`;
-          setEditingAgentTarget({ isNew: false, profile });
-        }}
-        onNewAgent={() => {
-          if (!agentConfigLoaded) return;
-          pendingTriggerFocusRef.current = "new-agent";
-          setEditingAgentTarget({ isNew: true, profile: null });
-        }}
-      />
-      <ToolingSection
-        webMcpEnabled={draft.webMcpEnabled}
-        webMcpAvailable={webMcpAvailable}
-        disabled={!agentConfigLoaded}
-        registeredToolCount={webMcpRegisteredCount}
-        onToggleEnabled={(checked) => patchDraft({ webMcpEnabled: checked })}
-        onConfigure={() => {
-          if (!agentConfigLoaded) return;
-          pendingTriggerFocusRef.current = "configure-webmcp";
-          setWebMcpConfigOpen(true);
-        }}
-      />
-      {/* #360 / #409: the mockup's Storage & Firebase Sync section */}
-      <StorageSection
-        activeStore={activeStore}
-        cloudSync={cloudSync}
-        signIn={syncSignIn}
-        onEnableSync={onEnableCloudSync}
-        onDisableSync={onDisableCloudSync}
-        onConfigure={onOpenStorageWizard}
-      />
+      {extensionSettings}
 
       {/* #292: the mockup's About, Privacy & Licensing section — version
           and license beside the heading, a privacy subline aligned with
@@ -1069,7 +1085,7 @@ const OptionsModal = ({
           </span>
         </div>
         <Typography variant="body-sm" style={hintStyle}>
-          {t("options.aboutBody")}
+          {web ? t("options.webAboutPrivacyBody") : t("options.aboutBody")}
         </Typography>
         <div className="flex flex-wrap items-center gap-2.5">
           <a

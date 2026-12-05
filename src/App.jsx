@@ -5,13 +5,14 @@
 
 import React from "react";
 import "./App.css";
+import { useAppRuntime } from "./appRuntime.js";
 import BookmarkApp from "./components/BookmarkApp.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import { LocaleProvider } from "./i18n/LocaleProvider.js";
 
 // UX-08: Detect popup context by checking chrome.extension.getViews or window dimensions.
 // Popup windows are constrained by Chrome to a max width of ~800px and height of ~600px.
-const isPopup =
+const isExtensionPopup = () =>
   typeof chrome !== "undefined" &&
   chrome.runtime &&
   typeof chrome.extension !== "undefined" &&
@@ -19,6 +20,8 @@ const isPopup =
   chrome.extension.getViews({ type: "popup" }).some((v) => v === window);
 
 function App() {
+  const { web } = useAppRuntime();
+  const isPopup = !web && isExtensionPopup();
   return (
     // UX-08: Apply popup size constraints so the UI fits inside the extension popup window.
     // #289: the design system's scope root wraps every terminal render state —

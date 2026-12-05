@@ -7,7 +7,7 @@ belongs beside the code and user-facing behavior belongs in `README.md`.
 
 ## Surfaces and build
 
-Vite builds two HTML entry points from the repository root:
+Vite uses these HTML entry points from the repository root:
 
 | Surface               | Entry        | React root                        |
 | --------------------- | ------------ | --------------------------------- |
@@ -24,11 +24,16 @@ that frame for the anchor pointing at the link's address and takes its text as
 the title (#365) — nothing is injected until that menu click, and nothing
 stays behind.
 
-BookmarkIt requires Chrome's extension bookmarks API (`localCompositeStore`). A
-browser context without `chrome.bookmarks` shows `StoreFallbackScreen` directing
-the user to install the Chrome extension (#361, #409). Firebase runs exclusively
-as the optional Cloud Sync overlay over Chrome bookmarks — there is no standalone
-Firebase store mode.
+The Chrome build selects the local composite store and shows
+`StoreFallbackScreen` when `chrome.bookmarks` is missing. Firebase is an
+optional Cloud Sync overlay for that store.
+
+`npm run build:web` emits static files in `out/` using Vite's `web` mode and
+the full manager entry only. It copies the icon and license notices explicitly
+and excludes the extension manifest, worker, and popup. `src/main.jsx` sets the
+runtime for the shared component tree: web mode selects IndexedDB and disables
+extension link checks, page metadata, cloud sync, AI settings, and WebMCP. It
+shares bookmark operations, undo, filters, and import/export with the extension.
 
 ## Application and state flow
 
@@ -867,8 +872,8 @@ of omitted bookmarks. Each write uses one transaction, including bulk replace,
 so a failure cannot leave a partial library. Subscribers see the committed
 snapshot, and a `BroadcastChannel` tells other open web tabs to re-read after a
 commit. The adapter closes its connection and channel on teardown. It does not
-participate in Chrome bookmarks or the Firebase overlay. The standalone entry
-point will select it in #441.
+participate in Chrome bookmarks or the Firebase overlay. The standalone build
+selects it at the app entry point (#441).
 
 A bookmark's id is the store's own identity and never document data (#407): in
 Firestore documents, the document id (`uuid` under Cloud Sync) is the bookmark's

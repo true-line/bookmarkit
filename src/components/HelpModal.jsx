@@ -1,5 +1,6 @@
 import React from "react";
 import { Button, Modal, Typography } from "../design-system/index.js";
+import { useAppRuntime } from "../appRuntime.js";
 import { useMessages } from "../i18n/index.js";
 // #292: the mockup's footer — the version/license line and the Privacy
 // Policy and Licenses links, targets shared with the options' About section.
@@ -61,6 +62,7 @@ const sectionDivided = {
 
 const HelpModal = ({ onClose }) => {
   const t = useMessages();
+  const { web } = useAppRuntime();
   return (
     <Modal
       title={t("help.title")}
@@ -95,23 +97,25 @@ const HelpModal = ({ onClose }) => {
           color: "var(--ui-on-surface-variant)",
         }}
       >
-        <section style={sectionGap} aria-labelledby="help-search-heading">
-          <Typography variant="headline-sm" as="h3" id="help-search-heading" style={headingStyle}>
-            {t("help.searchHeading")}
-          </Typography>
-          <Typography variant="body-md" style={{ margin: 0 }}>
-            {t("help.searchBody")}
-          </Typography>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--ui-space-gutter-sm)" }}>
-            {EXAMPLE_COMMAND_KEYS.map((commandKey) => (
-              <span key={commandKey} className="ui-command-chip">
-                {t(commandKey)}
-              </span>
-            ))}
-          </div>
-        </section>
+        {!web && (
+          <section style={sectionGap} aria-labelledby="help-search-heading">
+            <Typography variant="headline-sm" as="h3" id="help-search-heading" style={headingStyle}>
+              {t("help.searchHeading")}
+            </Typography>
+            <Typography variant="body-md" style={{ margin: 0 }}>
+              {t("help.searchBody")}
+            </Typography>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--ui-space-gutter-sm)" }}>
+              {EXAMPLE_COMMAND_KEYS.map((commandKey) => (
+                <span key={commandKey} className="ui-command-chip">
+                  {t(commandKey)}
+                </span>
+              ))}
+            </div>
+          </section>
+        )}
 
-        <section style={sectionDivided} aria-labelledby="help-shortcuts-heading">
+        <section style={web ? sectionGap : sectionDivided} aria-labelledby="help-shortcuts-heading">
           <Typography
             variant="headline-sm"
             as="h3"
@@ -121,27 +125,29 @@ const HelpModal = ({ onClose }) => {
             {t("help.shortcutsHeading")}
           </Typography>
           <div className="ui-shortcut-grid">
-            {SHORTCUTS.map(({ labelKey, keys }) => (
-              <div key={labelKey} className="ui-shortcut-row">
-                <Typography variant="body-sm" as="span">
-                  {t(labelKey)}
-                </Typography>
-                <span
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: "4px",
-                    justifyContent: "flex-end",
-                  }}
-                >
-                  {keys.map((key) => (
-                    <kbd key={key} className="ui-kbd">
-                      {key}
-                    </kbd>
-                  ))}
-                </span>
-              </div>
-            ))}
+            {SHORTCUTS.filter(({ labelKey }) => !web || labelKey !== "help.shortcutAgentBar").map(
+              ({ labelKey, keys }) => (
+                <div key={labelKey} className="ui-shortcut-row">
+                  <Typography variant="body-sm" as="span">
+                    {t(labelKey)}
+                  </Typography>
+                  <span
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: "4px",
+                      justifyContent: "flex-end",
+                    }}
+                  >
+                    {keys.map((key) => (
+                      <kbd key={key} className="ui-kbd">
+                        {key}
+                      </kbd>
+                    ))}
+                  </span>
+                </div>
+              )
+            )}
           </div>
         </section>
 
@@ -157,7 +163,7 @@ const HelpModal = ({ onClose }) => {
               gap: "4px",
             }}
           >
-            <li>{t.rich("help.tipsDuplicates")}</li>
+            <li>{web ? t.rich("help.webTipsDuplicates") : t.rich("help.tipsDuplicates")}</li>
             <li>{t.rich("help.tipsImportExport")}</li>
           </ul>
         </section>

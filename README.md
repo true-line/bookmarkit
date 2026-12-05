@@ -1,6 +1,8 @@
 # BookmarkIt
 
-**BookmarkIt** is a modern, React‑powered **Chrome MV3 extension** built with Vite that helps you organize and query your Chrome bookmarks using natural language.
+**BookmarkIt** is a React bookmark manager with a **Chrome MV3 extension**
+and a standalone web edition. The extension can also search and organize bookmarks
+with a configured AI provider.
 
 Key capabilities include:
 
@@ -200,6 +202,33 @@ npm run build:chrome   # -> dist/, load that folder as unpacked
 > extension from `chrome://extensions`. BookmarkIt requires Chrome's `chrome.bookmarks` API, so
 > opening `dist/` outside the extension (for example via `npm run preview`) shows the install
 > prompt screen rather than managing bookmarks.
+
+### Standalone web edition
+
+Use the pinned Node version and run:
+
+```bash
+npm ci
+npm run build:web
+npm run preview:web
+```
+
+The build produces a static website in `out/`. Open the URL printed by
+`preview:web`. The web edition needs no extension, account, or API key.
+
+- Choose **Add First Bookmark** and paste an HTTP or HTTPS URL. The site uses
+  the URL as the title if you leave the title blank.
+- Choose **Import Bookmarks** and use **Import HTML** for a file exported from
+  your browser. Use **Import JSON** for a BookmarkIt export to keep folder
+  paths, tags, and ratings.
+- To back up the library, open **Import / Export**, choose **Export**, and
+  download JSON. Bookmarks are stored in this browser profile for this site.
+  Clearing site data removes the library, and a different browser, profile,
+  or site address needs its own import.
+
+The web edition supports search, folders, editing, and undo. Chrome's toolbar
+capture, automatic link checks, AI features, and Firebase sync are available
+in the extension.
 
 ## Chrome extension
 

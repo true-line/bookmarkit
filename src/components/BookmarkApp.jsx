@@ -1,5 +1,6 @@
 // ARCH-06: Slimmed BookmarkApp — orchestration only. Logic delegated to hooks/utils.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAppRuntime } from "../appRuntime.js";
 import { applyAgentPlan } from "../utils/bookmarkFilters.js";
 import {
   EMPTY_FILTERS,
@@ -100,6 +101,7 @@ import { CopiesIcon, HealthIcon, SettingsIcon, SwapIcon } from "./icons.jsx";
 // ─── Component ────────────────────────────────────────────────────────────────
 
 const BookmarkApp = () => {
+  const { web, storeType } = useAppRuntime();
   // ─── Messages ───────────────────────────────────────────────────────────────
   const t = useMessages();
 
@@ -133,7 +135,7 @@ const BookmarkApp = () => {
     appendBookmarks,
     persistSortedOrder,
     applyBulkEdit,
-  } = useBookmarkStore(undo.record);
+  } = useBookmarkStore(undo.record, { storeType });
 
   // Init store on mount
   useEffect(() => init(showCustomMessage), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -169,7 +171,7 @@ const BookmarkApp = () => {
     enableEncryption,
     disableEncryption,
     unlock,
-  } = useLLMSettings(showCustomMessage);
+  } = useLLMSettings(showCustomMessage, { enabled: !web });
 
   // ─── UI state ───────────────────────────────────────────────────────────────
   // #39: Off by default — fetching favicons from a third party would report the
@@ -345,7 +347,7 @@ const BookmarkApp = () => {
   // status or URL has changed (e.g. 404 discovered, or a redirect destination).
   // Skips bookmarks where the user explicitly set urlStatus="ignored".
   useEffect(() => {
-    if (!selectedBookmarkId) return;
+    if (web || !selectedBookmarkId) return;
     const bookmark = bookmarksRef.current.find((b) => b.id === selectedBookmarkId);
     if (!bookmark?.url || bookmark.urlStatus === "ignored") return;
 
@@ -363,7 +365,7 @@ const BookmarkApp = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedBookmarkId, storeRef]); // bookmarksRef is a ref, no dep needed
+  }, [web, selectedBookmarkId, storeRef]); // bookmarksRef is a ref, no dep needed
 
   // ─── Dead-link sweep (#47) ──────────────────────────────────────────────────
   // Asked for rather than automatic: checking every link contacts every host in
@@ -857,7 +859,7 @@ const BookmarkApp = () => {
       // composition beside the rail; below it, #303's sheet.
       if (view === "brokenLinks") {
         closeWorkspaceViews();
-        setLinkHealthOpen(true);
+        if (!web) setLinkHealthOpen(true);
         return;
       }
       // #296: a workspace view yields to any other destination — its row
@@ -866,7 +868,7 @@ const BookmarkApp = () => {
       closeWorkspaceViews();
       setManualFilters((prev) => smartViewFilters(prev, view));
     },
-    [closeWorkspaceViews, showDigest]
+    [closeWorkspaceViews, showDigest, web]
   );
 
   // Which sidebar row is the one on screen. Decided beside the other saved
@@ -1141,6 +1143,7 @@ const BookmarkApp = () => {
 
   const { webMcpEnabled, setWebMcpEnabled, webMcpAvailable, registeredTools } = useWebMcpTools({
     controller: appController,
+    active: !web,
     isLoading,
     loadError,
     enabledToolsets: agentConfig.webMcpToolsets,
@@ -1210,6 +1213,7 @@ const BookmarkApp = () => {
       // The combo is exempt from the typing guard: the summon has to work
       // out of whatever field the user is already in.
       "Mod+k": (event) => {
+        if (web) return;
         event.preventDefault();
         if (!anyAgentConfigured) {
           setAgentGateNotice(true);
@@ -1295,7 +1299,7 @@ const BookmarkApp = () => {
   // #301: Auto-Tag asks the provider directly and has no unlock prompt to
   // offer, so its gate is the same readiness without the locked pass-through
   // search uses to reach the unlock flow — locked settings mean it is off.
-  const canAutoTag = isSearchEnabled(runtimeProvider, providerOptions, false);
+  const canAutoTag = !web && isSearchEnabled(runtimeProvider, providerOptions, false);
 
   const [dismissedAgentRun, setDismissedAgentRun] = useState(null);
   const {
@@ -1626,14 +1630,16 @@ const BookmarkApp = () => {
                     >
                       {isAskingAboutDuplicates ? t("app.comparing") : t("app.removeDuplicates")}
                     </Button>
-                    <Button
-                      intent="outlined"
-                      onClick={sweep.running ? sweep.stop : sweep.start}
-                      leadingIcon={<HealthIcon />}
-                    >
-                      {sweep.running ? t("app.stopCheck") : t("app.checkLinks")}
-                    </Button>
-                    {deadLinksInReach > 0 && (
+                    {!web && (
+                      <Button
+                        intent="outlined"
+                        onClick={sweep.running ? sweep.stop : sweep.start}
+                        leadingIcon={<HealthIcon />}
+                      >
+                        {sweep.running ? t("app.stopCheck") : t("app.checkLinks")}
+                      </Button>
+                    )}
+                    {!web && deadLinksInReach > 0 && (
                       <Button
                         intent="outlined"
                         onClick={archive.running ? archive.stop : handleRecoverDeadLinks}
@@ -2004,7 +2010,7 @@ const BookmarkApp = () => {
             onClose={() => setIsModalOpen(false)}
             onSave={handleSaveBookmark}
             onDelete={handleDeleteBookmark}
-            fetchUrlStatus={fetchUrlStatus}
+            fetchUrlStatus={web ? undefined : fetchUrlStatus}
             folders={knownFolders}
             provider={runtimeProvider}
             providerOptions={providerOptions}
@@ -2017,6 +2023,7 @@ const BookmarkApp = () => {
             onImportJson={handleImportJson}
             onImportHtml={handleImportHtml}
             showMessage={showCustomMessage}
+            initialTab={web && bookmarks.length === 0 ? "import-html" : "export"}
             initialPendingImport={stagedImport}
           />
         )}

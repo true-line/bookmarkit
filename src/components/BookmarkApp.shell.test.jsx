@@ -1,6 +1,8 @@
 import React from "react";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { IDBFactory } from "fake-indexeddb";
+import { AppRuntime, WEB_RUNTIME } from "../appRuntime.js";
 import BookmarkApp from "./BookmarkApp.jsx";
 import { installFakeChromeBookmarks } from "../test/fakeChromeBookmarks.js";
 import { SIDEBAR_COLLAPSED_KEY } from "../hooks/useSidebarCollapsed.js";
@@ -836,5 +838,35 @@ describe("BookmarkApp's collapsible rail (#346)", () => {
       "aria-expanded",
       "false"
     );
+  });
+});
+
+describe("BookmarkApp's standalone web edition (#441)", () => {
+  it("starts without extension APIs and offers the existing browser import flow", async () => {
+    const viewport = installViewport();
+    viewport.resizeTo(true);
+    vi.stubGlobal("chrome", undefined);
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    const { unmount } = render(
+      <AppRuntime.Provider value={WEB_RUNTIME}>
+        <BookmarkApp />
+      </AppRuntime.Provider>
+    );
+
+    try {
+      await screen.findByText(/Your library is saved in this browser/);
+      expect(screen.queryByRole("button", { name: /check links|broken links/i })).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Import Bookmarks" }));
+      const importer = await screen.findByRole("dialog", { name: "Import & Export" });
+      expect(within(importer).getByRole("tab", { name: "Import HTML" })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      );
+      expect(within(importer).getByRole("tab", { name: "Import JSON" })).toBeInTheDocument();
+    } finally {
+      unmount();
+      vi.unstubAllGlobals();
+    }
   });
 });

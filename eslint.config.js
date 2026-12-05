@@ -17,7 +17,7 @@ const codeHealthRules = {
 };
 
 export default defineConfig([
-  globalIgnores(["dist", "coverage", "storybook-static"]),
+  globalIgnores(["dist", "out", "coverage", "storybook-static"]),
 
   // App source: browser + WebExtension APIs (chrome.*)
   {

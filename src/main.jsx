@@ -13,9 +13,14 @@ import "@fontsource/radio-canada-big/600.css";
 import "@fontsource/fira-code/400.css";
 import "./index.css";
 import App from "./App.jsx";
+import { AppRuntime, EXTENSION_RUNTIME, WEB_RUNTIME } from "./appRuntime.js";
+
+const runtime = import.meta.env.MODE === "web" ? WEB_RUNTIME : EXTENSION_RUNTIME;
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
-    <App />
+    <AppRuntime.Provider value={runtime}>
+      <App />
+    </AppRuntime.Provider>
   </StrictMode>
 );
