@@ -68,8 +68,8 @@ const parseOptions = (raw) => {
  *   user that a key could not be encrypted — the one thing here they must know
  *   about rather than have silently retried.
  */
-export function useLLMSettings(showMessage) {
-  const [provider, setProviderState] = useState(buildDefaultProvider);
+export function useLLMSettings(showMessage, { enabled = true } = {}) {
+  const [provider, setProviderState] = useState(() => (enabled ? buildDefaultProvider() : ""));
   const [options, setOptions] = useState({});
   const [encrypted, setEncrypted] = useState(false);
   // Encrypted but not yet unlocked this session.
@@ -78,6 +78,7 @@ export function useLLMSettings(showMessage) {
   const passphraseRef = useRef("");
 
   useEffect(() => {
+    if (!enabled) return;
     (async () => {
       try {
         await migrateOutOfSync();
@@ -99,7 +100,7 @@ export function useLLMSettings(showMessage) {
         console.error("Failed to load LLM settings:", e);
       }
     })();
-  }, []);
+  }, [enabled]);
 
   const setProvider = useCallback((value) => {
     const next = (value || "").toString().toLowerCase();

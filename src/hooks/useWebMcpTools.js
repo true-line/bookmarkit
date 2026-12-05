@@ -95,6 +95,7 @@ function buildProxyController(controllerRef, listRef) {
  * @param {object[]} [state.bookmarks] Fallback list when no controller is passed.
  * @param {boolean} [state.isLoading]
  * @param {object|null} [state.loadError]
+ * @param {boolean} [state.active] Whether this runtime offers WebMCP.
  * @param {string[]} [state.enabledToolsets]
  * @param {string[]} [state.disabledTools]
  * @param {string} [state.writePolicy]
@@ -104,12 +105,14 @@ export function useWebMcpTools({
   bookmarks,
   isLoading,
   loadError,
+  active = true,
   enabledToolsets = DEFAULT_WEBMCP_TOOLSETS,
   disabledTools = [],
   writePolicy = DEFAULT_WEBMCP_POLICY,
 } = {}) {
   const [enabled, setEnabledState] = useState(false);
-  const [available] = useState(() => isWebMcpSupported());
+  const [supported] = useState(isWebMcpSupported);
+  const available = active && supported;
   const [registeredTools, setRegisteredTools] = useState([]);
 
   const controllerRef = useRef(controller);
@@ -119,6 +122,7 @@ export function useWebMcpTools({
   const touchedRef = useRef(false);
 
   useEffect(() => {
+    if (!active) return undefined;
     let cancelled = false;
     readEnabled().then((on) => {
       if (!cancelled && !touchedRef.current) setEnabledState(on);
@@ -126,7 +130,7 @@ export function useWebMcpTools({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [active]);
 
   const setEnabled = useCallback((value) => {
     const next = Boolean(value);

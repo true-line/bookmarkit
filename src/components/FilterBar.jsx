@@ -19,6 +19,7 @@ import {
   hasActiveFilters,
 } from "../utils/manualFilters.js";
 import { Button, InputField } from "../design-system/index.js";
+import { useAppRuntime } from "../appRuntime.js";
 import { useMessages } from "../i18n/index.js";
 import { ArrowIcon, SearchIcon } from "./icons.jsx";
 
@@ -137,6 +138,7 @@ const FilterBar = React.memo(function FilterBar({
   showSortControls = true,
 }) {
   const t = useMessages();
+  const { web } = useAppRuntime();
   const [showAllTags, setShowAllTags] = useState(false);
 
   const visibleTags = useMemo(
@@ -187,14 +189,16 @@ const FilterBar = React.memo(function FilterBar({
 
           {/* #47: what the sweep found, as a filter — the status it reads is written
             by the link check, so this stays useful with no LLM and no network. */}
-          <Button
-            type="button"
-            intent={filters.brokenOnly ? "primary" : "outlined"}
-            onClick={() => onChange({ ...filters, brokenOnly: !filters.brokenOnly })}
-            aria-pressed={Boolean(filters.brokenOnly)}
-          >
-            {t("filter.brokenOnly")}
-          </Button>
+          {!web && (
+            <Button
+              type="button"
+              intent={filters.brokenOnly ? "primary" : "outlined"}
+              onClick={() => onChange({ ...filters, brokenOnly: !filters.brokenOnly })}
+              aria-pressed={Boolean(filters.brokenOnly)}
+            >
+              {t("filter.brokenOnly")}
+            </Button>
+          )}
 
           {/* #50: the other filter that reads something the app observed rather than
             something a user typed. */}

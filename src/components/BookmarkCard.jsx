@@ -11,6 +11,7 @@
 import React from "react";
 import { Card, Tag, Typography } from "../design-system/index.js";
 import { fromNestedControl } from "../design-system/nested-control.js";
+import { useAppRuntime } from "../appRuntime.js";
 import { useMessages } from "../i18n/index.js";
 import { EditIcon, FolderIcon, StarIcon } from "./icons.jsx";
 import { FAVICON_PLACEHOLDER, faviconSrc } from "../utils/favicon.js";
@@ -33,7 +34,8 @@ const BookmarkCard = React.memo(function BookmarkCard({
 }) {
   const t = useMessages();
   const isActive = isSelected || isMultiSelected;
-  const isInvalid = bookmark.urlStatus === "invalid" || bookmark.unreachable;
+  const { web } = useAppRuntime();
+  const isInvalid = !web && (bookmark.urlStatus === "invalid" || bookmark.unreachable);
   // #24: stored data is not guaranteed complete — the legacy view defaulted
   // these, and an imported or half-synced bookmark still renders.
   const { title, url, description, faviconUrl, tags = [], folderId } = bookmark;
