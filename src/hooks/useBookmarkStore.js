@@ -32,12 +32,16 @@ const recorderFor =
   };
 
 /**
- * Open the local Chrome bookmarks store and attach optional Firebase Cloud Sync.
+ * Open the selected bookmark store. Cloud Sync is an extension-only overlay.
  *
  * @param {(entry: object|null) => void} [recordUndo]
- * @param {{ enableSync?: boolean }} [options]
+ * @param {{ enableSync?: boolean, storeType?: string }} [options]
  */
-export function useBookmarkStore(recordUndo, { enableSync = true } = {}) {
+export function useBookmarkStore(
+  recordUndo,
+  { enableSync = true, storeType = STORE_TYPES.LOCAL } = {}
+) {
+  const syncEnabled = enableSync && storeType === STORE_TYPES.LOCAL;
   const [bookmarks, setBookmarks] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -58,7 +62,7 @@ export function useBookmarkStore(recordUndo, { enableSync = true } = {}) {
     storeRef,
     showMessageRef,
     cancelledRef,
-    enableSync,
+    enableSync: syncEnabled,
   });
   const { stopOverlay, resetOverlayState, startOverlay } = overlay;
 
@@ -102,30 +106,29 @@ export function useBookmarkStore(recordUndo, { enableSync = true } = {}) {
       };
 
       (async () => {
-        const hasBookmarksApi = typeof chrome !== "undefined" && Boolean(chrome.bookmarks);
-        setStoreUnavailable(!hasBookmarksApi);
-        if (!hasBookmarksApi) {
+        const unavailable =
+          storeType === STORE_TYPES.LOCAL && (typeof chrome === "undefined" || !chrome.bookmarks);
+        setStoreUnavailable(unavailable);
+        if (unavailable) {
           setIsLoading(false);
           return;
         }
 
-        setActiveStore({ type: STORE_TYPES.LOCAL });
-        const s = await getStore(STORE_TYPES.LOCAL, { onError });
+        setActiveStore({ type: storeType });
+        const s = await getStore(storeType, { onError });
+        if (localCancelled) return s.teardown?.();
         unsub = s.subscribe((all) => publish(s, all));
         try {
           await s.init();
+          if (localCancelled) return s.teardown?.();
+          publish(s, await s.list());
         } catch (error) {
           unsub?.();
+          s.teardown?.();
           throw error;
         }
-        if (localCancelled) {
-          s.teardown?.();
-          return;
-        }
-        const data = await s.list();
-        publish(s, data);
 
-        if (enableSync && !localCancelled) {
+        if (syncEnabled && !localCancelled) {
           const target = await resolveCloudSyncTarget();
           if (localCancelled || storeRef.current !== s) return;
           await startOverlay(s, target, showMessage);
@@ -140,7 +143,7 @@ export function useBookmarkStore(recordUndo, { enableSync = true } = {}) {
         );
       });
     },
-    [enableSync, startOverlay, stopOverlay]
+    [storeType, syncEnabled, startOverlay, stopOverlay]
   );
 
   const init = useCallback(

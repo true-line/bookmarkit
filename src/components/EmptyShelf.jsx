@@ -9,6 +9,7 @@
 
 import React from "react";
 import { Button, Typography } from "../design-system/index.js";
+import { useAppRuntime } from "../appRuntime.js";
 import { useMessages } from "../i18n/index.js";
 import { AddIcon, SearchIcon, UploadIcon } from "./icons.jsx";
 import EmptyStack from "./effects/EmptyStack.jsx";
@@ -48,6 +49,7 @@ const EmptyShelfStates = React.memo(function EmptyShelfStates({
   effectsEnabled = true,
 }) {
   const t = useMessages();
+  const { web } = useAppRuntime();
   if (isLoading) return null;
 
   if (bookmarksTotal === 0) {
@@ -55,7 +57,7 @@ const EmptyShelfStates = React.memo(function EmptyShelfStates({
       <EmptyShelf
         icon={<EmptyStack enabled={effectsEnabled} />}
         title={t("emptyShelf.emptyTitle")}
-        description={t("emptyShelf.emptyDescription")}
+        description={web ? t("emptyShelf.webEmptyDescription") : t("emptyShelf.emptyDescription")}
         actions={
           <>
             {/* #292: the empty-shelf mockups' own CTA copy — the mobile

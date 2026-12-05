@@ -7,6 +7,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
+  const web = mode === "web";
   const config = {
     plugins: [react()],
     // Chrome extensions require relative asset paths so that
@@ -15,6 +16,7 @@ export default defineConfig(({ mode }) => {
     // crossorigin attribute that breaks dynamic chunk loading in MV3.
     base: "./",
     build: {
+      ...(web && { outDir: "out", copyPublicDir: false }),
       sourcemap: mode === "development",
       minify: mode !== "development",
       rollupOptions: {
@@ -22,7 +24,7 @@ export default defineConfig(({ mode }) => {
         // by Vite so the popup gets the same hashed/bundled assets as the app.
         input: {
           main: resolve(__dirname, "index.html"),
-          popup: resolve(__dirname, "popup.html"),
+          ...(!web && { popup: resolve(__dirname, "popup.html") }),
         },
         output: {
           // #362: the function form, not the object form. The object form pins
@@ -72,6 +74,8 @@ export default defineConfig(({ mode }) => {
       },
     },
   };
+
+  if (web) return config;
 
   // #369: Firebase mode is wired at build time from the gitignored .env.local
   // (never committed — AGENTS.md forbids real provider configuration in the

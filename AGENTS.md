@@ -10,14 +10,11 @@ user and setup guidance in [`README.md`](README.md), and release notes in
 
 ## Product invariants
 
-- BookmarkIt ships one React UI built with Vite for the Chrome MV3 extension.
-  Chrome's bookmarks API (`localCompositeStore`) is the sole primary bookmark
-  store; Firebase runs as an optional Cloud Sync overlay (#409) configured at
-  runtime through the Storage wizard or via build-time Firebase defaults, and
-  non-extension contexts without `chrome.bookmarks` show the install screen.
-- Vite has two real HTML entry points: `index.html` for the full app and
-  `popup.html` for quick add. The Chrome packaging step must never replace the
-  generated popup entry.
+- BookmarkIt shares one React manager between the Chrome MV3 extension
+  (`localCompositeStore` and optional Firebase sync) and the standalone web
+  edition (IndexedDB). Keep extension-only controls and requests out of web mode.
+- The Chrome build uses `index.html` and `popup.html`; the web build uses
+  only `index.html`. Chrome packaging must preserve Vite's generated popup.
 - Bookmark filtering is ordered: the LLM agent plan runs first, manual filters
   run second, and manual sort wins. Agent search and manual filters clear
   independently.

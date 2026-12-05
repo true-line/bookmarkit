@@ -1,4 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useAppRuntime } from "../appRuntime.js";
+import { isSafeHttpUrl } from "../utils/url.js";
 import { contained } from "../llm/containment.js";
 import { createLLM, LLM_PROVIDERS } from "../llm/index.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
@@ -111,6 +113,8 @@ const BookmarkForm = ({
   providerOptions,
 }) => {
   const t = useMessages();
+  const { web } = useAppRuntime();
+  const [showUrlError, setShowUrlError] = useState(false);
   const [formData, setFormData] = useState({
     title: bookmark?.title || "",
     url: bookmark?.url || "",
@@ -164,9 +168,11 @@ const BookmarkForm = ({
   };
 
   // #48: the page's own words, so an opaque URL still has something to describe it.
-  const { meta: pageMeta } = usePageMetadata(formData.url);
+  const { meta: pageMeta } = usePageMetadata(formData.url, { enabled: !web });
 
-  const [ignoreUrlValidation, setIgnoreUrlValidation] = useState(bookmark?.urlStatus === "ignored");
+  const [ignoreUrlValidation, setIgnoreUrlValidation] = useState(
+    !web && bookmark?.urlStatus === "ignored"
+  );
   // UX-02: Split into 4 distinct states so spinner only shows during active validation
   const [currentUrlValidity, setCurrentUrlValidity] = useState("idle"); // 'idle', 'checking', 'valid', 'invalid'
   // #28: URLs a redirect has already moved the field away from.
@@ -204,6 +210,7 @@ const BookmarkForm = ({
   // Create LLM from runtime provider/options passed down from BookmarkApp.
   // Falls back to build-time globals so the form works even if props aren't supplied.
   const llm = useMemo(() => {
+    if (web) return null;
     const resolvedProvider =
       provider ||
       (typeof __llm_provider__ !== "undefined" && __llm_provider__) ||
@@ -215,7 +222,7 @@ const BookmarkForm = ({
       Object.entries(merged).filter(([, v]) => v !== "" && v != null)
     );
     return createLLM(resolvedProvider, opts);
-  }, [provider, providerOptions]);
+  }, [web, provider, providerOptions]);
 
   // Helpers to normalize LLM text outputs
   const cleanLLMText = (text) => {
@@ -243,6 +250,7 @@ const BookmarkForm = ({
   };
 
   useEffect(() => {
+    if (web) return;
     let isMounted = true;
     if (ignoreUrlValidation)
       return () => {
@@ -295,7 +303,7 @@ const BookmarkForm = ({
       isMounted = false;
       clearTimeout(timer);
     };
-  }, [fetchUrlStatus, formData.url, ignoreUrlValidation]);
+  }, [web, fetchUrlStatus, formData.url, ignoreUrlValidation]);
 
   // A page that named itself fills in a title nobody typed. Only ever into an
   // empty field: a title the user wrote, or one Chrome supplied, wins.
@@ -306,6 +314,7 @@ const BookmarkForm = ({
 
   const handleChange = (e) => {
     const { name, value } = e.target;
+    if (name === "url") setShowUrlError(false);
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
@@ -336,13 +345,21 @@ const BookmarkForm = ({
       ...bookmark,
       ...formData,
       tags: tagsArray,
-      urlStatus: ignoreUrlValidation ? "ignored" : currentUrlValidity,
-      ignoreUrlValidation,
+      ...(web
+        ? { url: formData.url.trim(), title: formData.title.trim() || formData.url.trim() }
+        : {
+            urlStatus: ignoreUrlValidation ? "ignored" : currentUrlValidity,
+            ignoreUrlValidation,
+          }),
     });
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (web && !isSafeHttpUrl(formData.url.trim())) {
+      setShowUrlError(true);
+      return;
+    }
     guardedAction("save", doSave);
   };
 
@@ -411,8 +428,8 @@ const BookmarkForm = ({
   // The mapper above yields catalogue keys; the status lines resolve here so
   // they read in the active locale.
   const urlStatus = {
-    validity: urlState.validity,
-    error: urlState.error ? t(urlState.error) : undefined,
+    validity: showUrlError ? "invalid" : urlState.validity,
+    error: showUrlError ? t("bookmarkForm.invalidHttpUrl") : urlState.error && t(urlState.error),
     success: urlState.success ? t(urlState.success) : undefined,
   };
   const urlChecking = currentUrlValidity === "checking" && Boolean(formData.url);
@@ -505,7 +522,7 @@ const BookmarkForm = ({
         name="title"
         value={formData.title}
         onChange={handleChange}
-        required
+        required={!web}
       />
 
       <InputField
@@ -559,16 +576,18 @@ const BookmarkForm = ({
           <label htmlFor="description" className="ui-type-label-md">
             {t("bookmarkForm.descriptionLabel")}
           </label>
-          <Button
-            intent="tertiary"
-            leadingIcon={<AutoAwesomeIcon />}
-            onClick={generateDescriptionWithGemini}
-            disabled={isGeneratingDescription || !formData.url || !formData.title}
-            loading={isGeneratingDescription}
-            aria-label={t("bookmarkForm.descriptionSuggestAria")}
-          >
-            {t("bookmarkForm.suggest")}
-          </Button>
+          {!web && (
+            <Button
+              intent="tertiary"
+              leadingIcon={<AutoAwesomeIcon />}
+              onClick={generateDescriptionWithGemini}
+              disabled={isGeneratingDescription || !formData.url || !formData.title}
+              loading={isGeneratingDescription}
+              aria-label={t("bookmarkForm.descriptionSuggestAria")}
+            >
+              {t("bookmarkForm.suggest")}
+            </Button>
+          )}
         </div>
         <textarea
           id="description"
@@ -577,7 +596,7 @@ const BookmarkForm = ({
           rows={3}
           value={formData.description}
           onChange={handleChange}
-          placeholder={t("bookmarkForm.descriptionPlaceholder")}
+          placeholder={web ? undefined : t("bookmarkForm.descriptionPlaceholder")}
           className="ui-input py-2.5"
         />
         {descriptionError && suggestionError(descriptionError, () => showDescError(""))}
@@ -592,16 +611,18 @@ const BookmarkForm = ({
         onChange={handleChange}
         placeholder={t("bookmarkForm.tagsPlaceholder")}
         trailing={
-          <Button
-            intent="tertiary"
-            leadingIcon={<AutoAwesomeIcon />}
-            onClick={generateTagsWithGemini}
-            disabled={isGeneratingTags || !formData.url || !formData.title}
-            loading={isGeneratingTags}
-            aria-label={t("bookmarkForm.tagsSuggestAria")}
-          >
-            {t("bookmarkForm.suggest")}
-          </Button>
+          !web ? (
+            <Button
+              intent="tertiary"
+              leadingIcon={<AutoAwesomeIcon />}
+              onClick={generateTagsWithGemini}
+              disabled={isGeneratingTags || !formData.url || !formData.title}
+              loading={isGeneratingTags}
+              aria-label={t("bookmarkForm.tagsSuggestAria")}
+            >
+              {t("bookmarkForm.suggest")}
+            </Button>
+          ) : undefined
         }
       />
       {tagsError && suggestionError(tagsError, () => showTagsError(""))}
@@ -812,7 +833,13 @@ const BookmarkForm = ({
   return (
     <Modal
       title={t(bookmark ? "bookmarkForm.editTitle" : "bookmarkForm.addTitle")}
-      description={t(bookmark ? "bookmarkForm.editDescription" : "bookmarkForm.addDescription")}
+      description={
+        web && !bookmark
+          ? t("bookmarkForm.webAddDescription")
+          : web
+            ? undefined
+            : t(bookmark ? "bookmarkForm.editDescription" : "bookmarkForm.addDescription")
+      }
       onClose={closeGuarded}
       onScrimClick={closeGuarded}
       footer={dialogFooter}

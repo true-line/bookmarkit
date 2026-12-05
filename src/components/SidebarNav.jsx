@@ -27,6 +27,7 @@
 
 import React, { useMemo, useState } from "react";
 import { Button, IconButton, Typography } from "../design-system/index.js";
+import { useAppRuntime } from "../appRuntime.js";
 import { useMessages } from "../i18n/index.js";
 import { viewCounts } from "../utils/smartViewCounts.js";
 import BrandMark from "./effects/BrandMark.jsx";
@@ -107,6 +108,7 @@ const SidebarNav = React.memo(function SidebarNav({
   className = "",
 }) {
   const t = useMessages();
+  const { web } = useAppRuntime();
   const [managing, setManaging] = useState(false);
   const counts = useMemo(() => viewCounts(bookmarks, brokenCount), [bookmarks, brokenCount]);
   const folded = collapsed && !onClose;
@@ -182,7 +184,7 @@ const SidebarNav = React.memo(function SidebarNav({
 
       <nav className="ui-sidebar-nav" aria-label={t("sidebar.viewsLabel")}>
         {!folded && <p className="ui-sidebar-caption">{t("sidebar.views")}</p>}
-        {SMART_VIEWS.map((view) => {
+        {SMART_VIEWS.filter((view) => !web || view.id !== "brokenLinks").map((view) => {
           const current = currentView === view.id;
           const rowName = `${t(view.labelKey)} (${t.count(counts[view.id])})`;
           return (
@@ -259,17 +261,19 @@ const SidebarNav = React.memo(function SidebarNav({
           the smart-view recipe; Remove Duplicates holds while the semantic
           pass asks the provider, exactly as the header's button does. */}
       <div className="ui-sidebar-footer">
-        <button
-          type="button"
-          className="ui-sidebar-row"
-          {...nameWhenFolded(checkLabel)}
-          onClick={onCheckLinks}
-        >
-          <span className="ui-sidebar-row-icon">
-            <HealthIcon size={18} />
-          </span>
-          {!folded && <span className="ui-sidebar-row-label">{checkLabel}</span>}
-        </button>
+        {!web && (
+          <button
+            type="button"
+            className="ui-sidebar-row"
+            {...nameWhenFolded(checkLabel)}
+            onClick={onCheckLinks}
+          >
+            <span className="ui-sidebar-row-icon">
+              <HealthIcon size={18} />
+            </span>
+            {!folded && <span className="ui-sidebar-row-label">{checkLabel}</span>}
+          </button>
+        )}
         <button
           type="button"
           className="ui-sidebar-row"

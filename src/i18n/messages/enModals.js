@@ -42,6 +42,9 @@ export const surfaceMessages = {
     tagsPlaceholder: "e.g., development, web, reference",
     tagsSuggestAria: "Suggest tags using AI",
     titleLabel: "Title",
+    invalidHttpUrl: "Enter a valid HTTP or HTTPS URL.",
+    webAddDescription:
+      "Paste a URL to save it. Add a title or organize it into a folder if you like.",
     urlInvalid: "URL not found.",
     urlLabel: "URL",
     urlValid: "Valid public http(s) URL",
@@ -78,6 +81,8 @@ export const surfaceMessages = {
     title: "Help & Keyboard Shortcuts",
     tipsDuplicates:
       'Use the <strong>Remove Duplicates</strong> button (or type "remove duplicates" into the agent bar) to review duplicates pair by pair — both copies are shown, and nothing goes until you confirm.',
+    webTipsDuplicates:
+      "Use <strong>Remove Duplicates</strong> to review matching bookmarks before deleting any.",
     tipsHeading: "Tips",
     tipsImportExport:
       // #368: names the button the way the button is named now.
@@ -123,6 +128,7 @@ export const surfaceMessages = {
       other: "{range} · {count} saved",
     },
     rangeSubtitle: "{range} · Local summary with optional AI topic grouping.",
+    localRangeSubtitle: "{range} · Summary of your bookmarks this week.",
     readyForTriage: "Ready for triage",
     savedTitle: "Saved this week",
     settledNeverOpened: "Settled & never opened",
@@ -273,6 +279,8 @@ export const surfaceMessages = {
     aboutBody:
       "BookmarkIt runs locally in your browser, and your data stays on your machine. Nothing leaves it unless you turn on an optional feature — AI suggestions with your own key, site icons from the web, or the optional Firebase backend.",
     aboutHeading: "About, Privacy & Licensing",
+    webAboutPrivacyBody:
+      "Your bookmarks are saved in this browser profile. Export a JSON backup before clearing site data or moving to another browser. Site icons are fetched only if you enable them.",
     activeProviderModel: "Active: {provider} / {model}",
     agentAccessHeading: "Agent access",
     apiKeyLabel: "API Key",

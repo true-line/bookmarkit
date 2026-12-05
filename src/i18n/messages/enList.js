@@ -197,6 +197,8 @@ export const listMessages = {
     addFirstBookmark: "Add First Bookmark",
     clearSearch: "Clear search",
     emptyDescription: "Add your first bookmark, or import a browser export.",
+    webEmptyDescription:
+      "Paste a URL, import a browser bookmark file (HTML), or restore a BookmarkIt backup (JSON). Your library is saved in this browser.",
     emptyTitle: "Your shelf is empty.",
     importBookmarks: "Import Bookmarks",
     noMatchQuery: 'No bookmarks match "{query}".',

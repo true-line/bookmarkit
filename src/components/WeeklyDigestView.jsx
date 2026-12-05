@@ -212,7 +212,8 @@ const WeeklyDigestView = ({
 
   // The mockup's Auto-Tag strip: the digest's triage handoff — the untagged
   // set to the organizer — wearing the AI-assist accent, as on the modal.
-  const autoTagButton = untagged.length > 0 && (
+  const canTriage = Boolean(onTriage) && untagged.length > 0;
+  const autoTagButton = canTriage && (
     <Button
       type="button"
       intent="tertiary"
@@ -251,7 +252,7 @@ const WeeklyDigestView = ({
               {t("digest.title")}
             </Typography>
             <Typography variant="body-sm" className="mt-0.5" style={mutedStyle}>
-              {t("digest.rangeSubtitle", { range })}
+              {t(onTriage ? "digest.rangeSubtitle" : "digest.localRangeSubtitle", { range })}
             </Typography>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -260,7 +261,7 @@ const WeeklyDigestView = ({
                 {t("digest.showNeverOpened")}
               </Button>
             )}
-            {untagged.length > 0 && (
+            {canTriage && (
               <Button
                 type="button"
                 intent="tertiary"
