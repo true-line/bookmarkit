@@ -1,5 +1,11 @@
 # bookmarkit
 
+## 0.24.0
+
+### Minor Changes
+
+- 463d613: Add a standalone web build that keeps bookmarks in the browser and supports file import, export, editing, and undo without an extension or account.
+
 ## 0.23.2
 
 ### Patch Changes
