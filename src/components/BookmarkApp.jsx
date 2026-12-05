@@ -1719,7 +1719,7 @@ const BookmarkApp = () => {
                 remoteFavicons={remoteFavicons}
                 onOpen={openBookmark}
                 onShowNeverOpened={showNeverOpened}
-                onTriage={triageUntagged}
+                onTriage={web ? undefined : triageUntagged}
               />
             ) : linkHealthOpen && isSidebarViewport ? (
               <LinkHealthView
@@ -2043,7 +2043,7 @@ const BookmarkApp = () => {
             digest={digest}
             onOpen={openBookmark}
             onShowNeverOpened={showNeverOpened}
-            onTriage={triageUntagged}
+            onTriage={web ? undefined : triageUntagged}
             onEdit={editFromDigest}
             onClose={() => setDigest(null)}
           />

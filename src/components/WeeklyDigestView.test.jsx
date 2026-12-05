@@ -309,3 +309,11 @@ describe("WeeklyDigestView's sheet below `lg` (#302)", () => {
     expect(props.onClose).toHaveBeenCalledTimes(2);
   });
 });
+
+it.each([true, false])("keeps the digest readable without AI triage (wide: %s)", (wide) => {
+  installViewport(wide);
+  render(<WeeklyDigestView digest={DIGEST} />);
+  expect(screen.getByRole("heading", { name: "Weekly Digest" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /triage untagged|suggest tags/i })).toBeNull();
+  expect(screen.queryByText(/optional AI topic grouping/i)).toBeNull();
+});

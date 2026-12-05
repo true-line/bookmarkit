@@ -128,6 +128,7 @@ export const surfaceMessages = {
       other: "{range} · {count} saved",
     },
     rangeSubtitle: "{range} · Local summary with optional AI topic grouping.",
+    localRangeSubtitle: "{range} · Summary of your bookmarks this week.",
     readyForTriage: "Ready for triage",
     savedTitle: "Saved this week",
     settledNeverOpened: "Settled & never opened",
