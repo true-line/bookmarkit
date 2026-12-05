@@ -845,20 +845,30 @@ consent.
 
 ## Persistence boundary
 
-`src/stores/index.js` selects one of three implementations behind the shared
-bookmark-store contract:
+`src/stores/index.js` selects an implementation behind the shared bookmark-store
+contract:
 
-| Store                     | Responsibility                                                                                                                                                                                                          |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `localCompositeStore.js`  | Default extension store: Chrome bookmarks own title and URL; `localStorage` entries prefixed `bm_meta:` own tags, rating, description, other metadata, and the per-bookmark `uuid` the cloud sync layer keys on (#409). |
-| `chromeBookmarksStore.js` | Direct Chrome Bookmarks API adapter without metadata persistence.                                                                                                                                                       |
-| `firebaseStore.js`        | Optional Firestore store under `artifacts/<appId>/users/<uid>/bookmarks`, signed in by a passwordless email link (#369); apps are named per project so two stores can coexist in one page.                              |
+| Store                       | Responsibility                                                                                                                                                                                                          |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `localCompositeStore.js`    | Default extension store: Chrome bookmarks own title and URL; `localStorage` entries prefixed `bm_meta:` own tags, rating, description, other metadata, and the per-bookmark `uuid` the cloud sync layer keys on (#409). |
+| `chromeBookmarksStore.js`   | Direct Chrome Bookmarks API adapter without metadata persistence.                                                                                                                                                       |
+| `firebaseStore.js`          | Optional Firestore store under `artifacts/<appId>/users/<uid>/bookmarks`, signed in by a passwordless email link (#369); apps are named per project so two stores can coexist in one page.                              |
+| `indexedDbBookmarkStore.js` | Standalone web library adapter, explicitly selected as `STORE_TYPES.INDEXED_DB`. Its IndexedDB collection belongs to the current site origin and browser profile.                                                       |
 
 Every implementation supports initialization, listing/subscription, single and
 bulk writes, deletion, order persistence, and `teardown()` — which must release
 every backend listener `init()` registered, because a store instance is created
 per mount rather than shared. New UI paths should depend on that behavior
 through `useBookmarkStore`, not detect or call a backend directly.
+
+The IndexedDB adapter owns its UUID keys and bookmark positions. It appends in
+input order and reorders across the web library, preserving the relative order
+of omitted bookmarks. Each write uses one transaction, including bulk replace,
+so a failure cannot leave a partial library. Subscribers see the committed
+snapshot, and a `BroadcastChannel` tells other open web tabs to re-read after a
+commit. The adapter closes its connection and channel on teardown. It does not
+participate in Chrome bookmarks or the Firebase overlay. The standalone entry
+point will select it in #441.
 
 A bookmark's id is the store's own identity and never document data (#407): in
 Firestore documents, the document id (`uuid` under Cloud Sync) is the bookmark's
@@ -868,10 +878,11 @@ The create forms hand the store objects carrying a transient `id: null`; the
 store once wrote that through and let it answer on every read, stranding
 deletes and routing every edit to create.
 
-Cloud sync connection and lifecycle (#360, #409 phase 3): Chrome's local
-composite (`local`) is always the primary store. Optional Firebase sync lives in
-`bm_store` (via `utils/extensionStorage.js` — web app config only, never a
-credential) and `bm_sync_enabled` (read via SDK-free `resolveCloudSyncTarget()`).
+Cloud sync connection and lifecycle (#360, #409 phase 3): the extension always
+uses Chrome's local composite (`local`) as its primary store. Optional Firebase
+sync lives in `bm_store` (via `utils/extensionStorage.js` — web app config only,
+never a credential) and `bm_sync_enabled` (read via SDK-free
+`resolveCloudSyncTarget()`).
 A staged wizard connection (`bm_store_draft`) outranks committed settings while
 awaiting passwordless email sign-in: the wizard validates config and sends the
 link, and when the round trip lands back in the full app and proves Firestore
